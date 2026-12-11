@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#F2F2F7">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="快速笔记">
+<meta name="format-detection" content="telephone=no">
+<title>快速笔记</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%230A84FF'/%3E%3Cpath d='M19 22h26M19 32h26M19 42h17' stroke='white' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <div class="nav" id="nav"><div class="t" id="navT">快速笔记</div></div>
+
+  <div id="views">
+    <!-- ===== 视图：笔记 ===== -->
+    <section class="view on" id="view-home">
+      <h1 class="lt">快速笔记</h1>
+      <p class="sub" id="hSub"></p>
+      <div class="search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+        <input id="q" type="search" placeholder="搜索笔记" autocomplete="off" enterkeyhint="search">
+      </div>
+      <div class="chips" id="hChips"></div>
+      <div id="list"></div>
+    </section>
+
+    <!-- ===== 视图：分类 ===== -->
+    <section class="view" id="view-cats">
+      <h1 class="lt">分类</h1>
+      <p class="sub">把知识点丢进对应的格子</p>
+      <div class="card list" id="catList"></div>
+      <p class="foot">点分类可以改名、换颜色<br>手账式的归类，找起来更快</p>
+    </section>
+
+    <!-- ===== 视图：同步 ===== -->
+    <section class="view" id="view-sync">
+      <h1 class="lt">同步</h1>
+      <p class="sub">手机和电脑，用同一个同步码</p>
+      <div id="syncBox"></div>
+      <div id="syncExtra"></div>
+    </section>
+  </div>
+
+  <button class="fab" id="fab" aria-label="新建笔记">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+
+  <nav class="tabbar">
+    <button class="tab on" data-tab="home">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.2" width="16" height="17.6" rx="4.2"/><path d="M8.2 8.4h7.6M8.2 12h7.6M8.2 15.6h4.6"/></svg>
+      <span>笔记</span>
+    </button>
+    <button class="tab" data-tab="cats">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3.4" y="3.4" width="7.2" height="7.2" rx="2.4"/><rect x="13.4" y="3.4" width="7.2" height="7.2" rx="2.4"/><rect x="3.4" y="13.4" width="7.2" height="7.2" rx="2.4"/><rect x="13.4" y="13.4" width="7.2" height="7.2" rx="2.4"/></svg>
+      <span>分类</span>
+    </button>
+    <button class="tab" data-tab="sync">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.2A8 8 0 0 0 6.3 5.6L4 7.8"/><path d="M4 4.2v3.6h3.6"/><path d="M4 12.8a8 8 0 0 0 13.7 5.6L20 16.2"/><path d="M20 19.8v-3.6h-3.6"/></svg>
+      <span>同步</span>
+    </button>
+  </nav>
+
+  <div class="scrim" id="scrim"></div>
+  <div class="sheet" id="sheet">
+    <div class="grab" id="grab"><i></i></div>
+    <div class="sh-body" id="sheetBody"></div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <div class="viewer" id="viewer"><img id="viewerImg" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=="></div>
+</div>
+
+<input type="file" id="fileCam" accept="image/*" capture="environment" multiple hidden>
+<input type="file" id="fileLib" accept="image/*" multiple hidden>
+<input type="file" id="fileImport" accept="application/json,.json" hidden>
+<script src="app.js"></script>
+<script src="app2.js"></script>
+</body>
+</html>
