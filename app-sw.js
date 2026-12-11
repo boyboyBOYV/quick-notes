@@ -1,7 +1,7 @@
 /* 快速笔记 · Service Worker
    页面用 network-first（保证每次打开都是最新版），
    静态资源用 cache-first + 后台更新，断网时也能打开。 */
-const VER = 'qn-v1';
+const VER = 'qn-v2';
 const CORE = [
   './',
   './index.html',
