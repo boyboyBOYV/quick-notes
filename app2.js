@@ -148,8 +148,9 @@ function openCatEditor(catId) {
 
 /* ---------- 10. 同步：Supabase 云端（实时） ---------- */
 const SB_SDK_URLS = [
-  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js',
-  'https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js'
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js',
+  'https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js',
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js'
 ];
 const T_NOTE = 'qn_notes';
 const T_CAT = 'qn_cats';
