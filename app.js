@@ -29,12 +29,20 @@ function fullDate(ts) {
   if (diff === 1) return '昨天 ' + hhmm(ts);
   return ym + ' ' + hhmm(ts);
 }
+function weekday(ts) { return '周' + '日一二三四五六'[new Date(ts).getDay()]; }
+/* 完整时间戳：2026年12月11日 周四 21:20 */
+function fullStamp(ts) {
+  const d = new Date(ts);
+  return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + weekday(ts) + ' ' + hhmm(ts);
+}
+/* 列表用：今天只给时分，其余日期+时分都带上 */
 function shortDate(ts) {
   const d = new Date(ts);
   const diff = Math.round((startOfDay(Date.now()) - startOfDay(ts)) / DAY);
-  if (diff <= 1) return hhmm(ts);
-  if (d.getFullYear() === new Date().getFullYear()) return (d.getMonth() + 1) + '月' + d.getDate() + '日';
-  return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate();
+  if (diff <= 0) return '今天 ' + hhmm(ts);
+  if (diff === 1) return '昨天 ' + hhmm(ts);
+  if (d.getFullYear() === new Date().getFullYear()) return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + hhmm(ts);
+  return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hhmm(ts);
 }
 
 let toastTimer = null;
@@ -408,6 +416,7 @@ function openCompose(editId) {
         <button class="sh-btn strong" id="cSave">保存</button>
       </div>
       <div class="sh-body" style="display:flex;flex-direction:column">
+        <p class="c-time">${editing ? '记录于 ' + fullStamp(editing.c) : '记录于 ' + fullStamp(Date.now())}</p>
         <textarea class="ta" id="cText" placeholder="记下这个知识点…" spellcheck="false">${editing ? esc(editing.text) : ''}</textarea>
         <div class="c-imgs" id="cImgs"></div>
         <div class="c-tools">
