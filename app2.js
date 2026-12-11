@@ -15,8 +15,9 @@ function openDetail(id) {
         <div class="sd">
           <div class="sd-meta">
             <button class="tag" id="dCat"><i style="background:${cat.c}"></i><span>${esc(cat.name)}</span></button>
-            <span class="tm">${fullDate(n.c)}</span>
+            <span class="tm">${fullStamp(n.c)}</span>
           </div>
+          ${(n.u && n.c && n.u - n.c > 60000) ? `<div class="sd-edited">修改于 ${fullStamp(n.u)}</div>` : ''}
           ${n.text ? `<div class="sd-text">${esc(n.text)}</div>` : ''}
           ${(n.imgs && n.imgs.length) ? `<div class="sd-imgs">${n.imgs.map((s, i) => `<img src="${s}" alt="" data-view="${i}">`).join('')}</div>` : ''}
           <div class="sd-acts">
