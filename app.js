@@ -402,7 +402,8 @@ function openCompose(editId) {
   compose = {
     id: editing ? editing.id : null,
     catId: startCat,
-    imgs: editing ? (editing.imgs || []).slice() : []
+    imgs: editing ? (editing.imgs || []).slice() : [],
+    startedAt: editing ? editing.c : Date.now()
   };
 
   const chips = db.cats.map(c => `<button class="chip${c.id === compose.catId ? ' on' : ''}" data-ccat="${c.id}"><i class="d" style="background:${c.c}"></i><span>${esc(c.name)}</span></button>`).join('');
@@ -416,7 +417,7 @@ function openCompose(editId) {
         <button class="sh-btn strong" id="cSave">保存</button>
       </div>
       <div class="sh-body" style="display:flex;flex-direction:column">
-        <p class="c-time">${editing ? '记录于 ' + fullStamp(editing.c) : '记录于 ' + fullStamp(Date.now())}</p>
+        <p class="c-time">${(editing ? '记录于 ' + fullStamp(editing.c) : '记录于 ' + fullStamp(compose.startedAt))}</p>
         <textarea class="ta" id="cText" placeholder="记下这个知识点…" spellcheck="false">${editing ? esc(editing.text) : ''}</textarea>
         <div class="c-imgs" id="cImgs"></div>
         <div class="c-tools">
@@ -511,7 +512,8 @@ function saveCompose() {
     const n = db.notes.find(x => x.id === compose.id);
     if (n) { n.text = text; n.catId = savedCat; n.imgs = compose.imgs.slice(); n.u = now; }
   } else {
-    db.notes.push({ id: uid(), text, catId: savedCat, imgs: compose.imgs.slice(), c: now, u: now, del: false });
+    const t0 = compose.startedAt || now;
+    db.notes.push({ id: uid(), text, catId: savedCat, imgs: compose.imgs.slice(), c: t0, u: t0, del: false });
   }
   db.meta.catLast = savedCat;
   persist();
