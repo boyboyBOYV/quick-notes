@@ -571,3 +571,70 @@ input,textarea{font-family:inherit;}
 @media (prefers-color-scheme: dark){
   .card,.note{box-shadow:none;border:.5px solid var(--sep);}
 }
+
+/* ===== 完成勾选 ===== */
+.nh-r{display:flex;align-items:center;gap:10px;flex:0 0 auto;}
+.ck{
+  width:25px;height:25px;flex:0 0 auto;border-radius:50%;padding:0;
+  border:1.5px solid var(--text3);background:transparent;color:#fff;
+  display:grid;place-items:center;
+  transition:background .22s var(--ease),border-color .22s var(--ease),transform .3s var(--spring);
+}
+.ck svg{width:14px;height:14px;opacity:0;transform:scale(.45);transition:opacity .16s,transform .32s var(--spring);}
+.ck:active{transform:scale(.84);}
+.ck.on{background:var(--green);border-color:var(--green);}
+.ck.on svg{opacity:1;transform:none;}
+.note.done{box-shadow:none;background:var(--card);}
+.note.done .nt{
+  color:var(--text3);text-decoration:line-through;text-decoration-thickness:1px;
+  text-decoration-color:var(--text3);
+}
+.note.done .ni{opacity:.5;}
+.note.done .tag{opacity:.55;}
+
+.group-h.done-h{
+  display:flex;align-items:center;gap:7px;width:100%;
+  background:none;border:0;padding:14px 2px 8px;margin:10px 0 0;
+  font-family:inherit;font-size:13px;font-weight:600;color:var(--text2);
+  text-align:left;letter-spacing:.01em;
+}
+.done-h .cn{font-weight:500;color:var(--text3);font-variant-numeric:tabular-nums;}
+.done-h .cv{width:15px;height:15px;margin-left:auto;color:var(--text3);transition:transform .3s var(--spring);}
+.done-h.on .cv{transform:rotate(180deg);}
+
+.empty.small{padding:26px 24px 18px;}
+.empty.small h3{font-size:15.5px;margin-bottom:5px;}
+.empty.small p{font-size:13px;}
+.empty.small .eic{background:linear-gradient(160deg,rgba(52,199,89,.16),rgba(52,199,89,.05));color:var(--green);}
+
+/* 详情页已完成 */
+.sd-edited.ok{color:var(--green);font-weight:500;}
+.sd.done .sd-text{color:var(--text3);text-decoration:line-through;text-decoration-color:var(--text3);}
+.sd.done .sd-imgs{opacity:.6;}
+.act.go{background:rgba(52,199,89,.14);color:var(--green);font-weight:600;}
+
+/* 分类计数里的已完成提示 */
+.cell .cnt em{display:block;font-style:normal;font-size:11px;color:var(--text3);margin-top:1px;}
+
+/* ===== 同步页：Supabase 指引 ===== */
+.steps{margin:2px 0 18px;padding-left:19px;font-size:13.5px;line-height:1.72;color:var(--text2);}
+.steps li{margin-bottom:7px;padding-left:2px;}
+.steps li::marker{color:var(--text3);font-weight:600;}
+.steps b{color:var(--text);font-weight:600;}
+.sync-note{font-size:12.5px;line-height:1.6;color:var(--text2);margin:-4px 0 14px;}
+.pill{
+  font-size:11.5px;font-weight:600;padding:4px 10px;border-radius:20px;
+  background:var(--fill);color:var(--text2);flex:0 0 auto;
+  transition:background .25s,color .25s;
+}
+.pill.ok{background:rgba(52,199,89,.14);color:var(--green);}
+.pill.busy{background:rgba(255,159,10,.14);color:var(--orange);}
+.pill.err{background:rgba(255,59,48,.13);color:var(--red);}
+.input.key{height:auto;min-height:74px;padding:11px 14px;line-height:1.5;font-size:13px;
+  font-family:ui-monospace,"SF Mono",Menlo,monospace;resize:none;word-break:break-all;}
+
+/* 小屏放宽 */
+@media (max-width:360px){
+  .steps{font-size:13px;padding-left:17px;}
+  .nh-r{gap:8px;}
+}

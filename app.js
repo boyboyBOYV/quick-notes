@@ -67,7 +67,7 @@ const DEFAULT_CATS = [
 let db = {
   notes: [],
   cats: DEFAULT_CATS.map(x => ({ ...x })),
-  meta: { code: '', auto: true, last: 0, catLast: '' }
+  meta: { code: '', auto: true, last: 0, catLast: '', sbUrl: '', sbKey: '' }
 };
 
 let _idbPromise = null;
@@ -127,15 +127,18 @@ async function doPersist() {
 }
 
 /* ---------- 2. 状态 ---------- */
-let ui = { tab: 'home', q: '', cat: 'all' };
+let ui = { tab: 'home', q: '', cat: 'all', showDone: false };
 let scrollPos = { home: 0, cats: 0, sync: 0 };
 let animateNext = true;
 let suppressClick = false;
 
 function catOf(id) {
-  return db.cats.find(c => c.id === id) || { id: '', name: '未归类', c: '#8E8E93' };
+  return db.cats.find(c => c.id === id && !c.del) || { id: '', name: '未归类', c: '#8E8E93' };
 }
 function liveNotes() { return db.notes.filter(n => !n.del); }
+function liveCats() { return db.cats.filter(c => !c.del); }
+function todoNotes() { return liveNotes().filter(n => !n.done); }
+function doneNotes() { return liveNotes().filter(n => n.done); }
 
 /* ---------- 3. 渲染：首页 ---------- */
 function chipHTML(id, name, color, on) {
@@ -156,12 +159,18 @@ function noteHTML(n, i) {
   }
   const cls = ['note'];
   if (imgs.length) cls.push('hasimg');
+  if (n.done) cls.push('done');
   return `<div class="row${animateNext ? ' a' : ''}" data-id="${n.id}" style="--i:${i}">
     <div class="row-act"><button class="del" data-del="${n.id}">删除</button></div>
     <article class="${cls.join(' ')}">
       <div class="nh">
         <button class="tag" data-tag="${n.id}"><i style="background:${cat.c}"></i><span>${esc(cat.name)}</span></button>
-        <span class="tm">${shortDate(n.c)}</span>
+        <div class="nh-r">
+          <span class="tm">${shortDate(n.c)}</span>
+          <button class="ck${n.done ? ' on' : ''}" data-done="${n.id}" aria-label="${n.done ? '取消完成' : '标记完成'}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 12.6l4.4 4.4L18.9 7.4"/></svg>
+          </button>
+        </div>
       </div>
       ${n.text ? `<div class="nt">${esc(n.text)}</div>` : ''}
       ${imgHTML}
@@ -172,12 +181,13 @@ function noteHTML(n, i) {
 function renderHome() {
   const total = liveNotes().length;
   const today = liveNotes().filter(n => groupOf(n.c) === '今天').length;
+  const rest = todoNotes().length;
   $('#hSub').innerHTML = total
-    ? `共 <b>${total}</b> 条 · 今天 <b>${today}</b> 条`
+    ? `共 <b>${total}</b> 条 · 今天 <b>${today}</b> 条${doneNotes().length ? ' · 待完成 <b>' + rest + '</b>' : ''}`
     : '还没有记录，随手记一条试试';
 
   $('#hChips').innerHTML = chipHTML('all', '全部', null, ui.cat === 'all') +
-    db.cats.map(c => chipHTML(c.id, c.name, c.c, ui.cat === c.id)).join('');
+    liveCats().map(c => chipHTML(c.id, c.name, c.c, ui.cat === c.id)).join('');
 
   let list = liveNotes();
   if (ui.cat !== 'all') list = list.filter(n => n.catId === ui.cat);
@@ -186,6 +196,9 @@ function renderHome() {
     list = list.filter(n => (n.text || '').toLowerCase().includes(q));
   }
   list.sort((a, b) => (b.c || 0) - (a.c || 0));
+
+  const todo = list.filter(n => !n.done);
+  const done = list.filter(n => n.done);
 
   const box = $('#list');
   if (!list.length) {
@@ -201,7 +214,7 @@ function renderHome() {
     </div>`;
   } else {
     const groups = new Map();
-    list.forEach(n => {
+    todo.forEach(n => {
       const g = groupOf(n.c);
       if (!groups.has(g)) groups.set(g, []);
       groups.get(g).push(n);
@@ -214,6 +227,22 @@ function renderHome() {
       html += `<div class="group-h">${g}</div>`;
       arr.forEach(n => { html += noteHTML(n, idx++); });
     });
+    if (!todo.length) {
+      html += `<div class="empty small">
+        <div class="eic" style="width:56px;height:56px;border-radius:18px;margin-bottom:14px">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 12.6l4.4 4.4L18.9 7.4"/></svg>
+        </div>
+        <h3>都标记完成了</h3>
+        <p>${ui.q ? '这些关键词下的笔记都已完成' : '下面的「已完成」里可以点开翻看'}</p>
+      </div>`;
+    }
+    if (done.length) {
+      html += `<button class="group-h done-h${ui.showDone ? ' on' : ''}" id="doneToggle">
+        <span>已完成</span><span class="cn">${done.length}</span>
+        <svg class="cv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+      </button>`;
+      if (ui.showDone) done.forEach(n => { html += noteHTML(n, idx++); });
+    }
     box.innerHTML = html;
   }
   animateNext = false;
@@ -221,12 +250,13 @@ function renderHome() {
 
 /* ---------- 4. 渲染：分类 ---------- */
 function renderCats() {
-  const rows = db.cats.map(c => {
+  const rows = liveCats().map(c => {
     const n = liveNotes().filter(x => x.catId === c.id).length;
+    const d = liveNotes().filter(x => x.catId === c.id && x.done).length;
     return `<button class="cell" data-cat="${c.id}">
       <i class="dot" style="background:${c.c}"></i>
       <span class="cname">${esc(c.name)}</span>
-      <span class="cnt">${n}</span>
+      <span class="cnt">${n}${d ? `<em>${d} 已完成</em>` : ''}</span>
       <span class="chev">›</span>
     </button>`;
   }).join('');
@@ -236,62 +266,120 @@ function renderCats() {
     </button>`;
 }
 
-/* ---------- 5. 渲染：同步 ---------- */
-let syncState = 'idle'; // idle | busy | ok | err
+/* ---------- 5. 渲染：同步（Supabase 云端） ---------- */
+let syncState = 'idle';   // idle | busy | ok | err
+let rtState = 'off';      // off | connecting | live | down
 
-function syncDotClass() { return syncState === 'busy' ? 'busy' : syncState === 'ok' ? 'ok' : syncState === 'err' ? 'err' : ''; }
-function syncText() {
-  if (syncState === 'busy') return '正在同步…';
-  if (syncState === 'err') return '同步失败 · 已保存在本机';
-  const last = db.meta.last;
-  if (!last) return db.meta.code ? '等待首次同步' : '未开启';
-  const diff = Date.now() - last;
-  if (diff < 60000) return '已同步 · 刚刚';
-  if (diff < 3600000) return '已同步 · ' + Math.floor(diff / 60000) + ' 分钟前';
-  if (diff < DAY) return '已同步 · ' + Math.floor(diff / 3600000) + ' 小时前';
-  return '已同步 · ' + fullDate(last);
+const SUPABASE_SQL = `-- 快速笔记 · 云端表结构（在 Supabase 的 SQL Editor 里整体运行一次）
+create table if not exists public.qn_notes (
+  id text primary key,
+  space text not null,
+  payload jsonb not null,
+  updated_at bigint not null default 0
+);
+create table if not exists public.qn_cats (
+  id text primary key,
+  space text not null,
+  payload jsonb not null,
+  updated_at bigint not null default 0
+);
+create index if not exists qn_notes_space_idx on public.qn_notes (space);
+create index if not exists qn_cats_space_idx  on public.qn_cats  (space);
+
+alter table public.qn_notes enable row level security;
+alter table public.qn_cats  enable row level security;
+drop policy if exists qn_notes_all on public.qn_notes;
+drop policy if exists qn_cats_all  on public.qn_cats;
+create policy qn_notes_all on public.qn_notes for all to anon using (true) with check (true);
+create policy qn_cats_all  on public.qn_cats  for all to anon using (true) with check (true);
+
+do $$ begin
+  alter publication supabase_realtime add table public.qn_notes;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.qn_cats;
+exception when duplicate_object then null; end $$;`;
+
+function syncReady() { return !!(db.meta.sbUrl && db.meta.sbKey && db.meta.code); }
+
+function rtDotClass() {
+  if (rtState === 'live') return 'ok';
+  if (rtState === 'connecting' || syncState === 'busy') return 'busy';
+  if (syncState === 'err' || rtState === 'down') return 'err';
+  return '';
+}
+function rtLabel() {
+  if (rtState === 'live') return '实时';
+  if (rtState === 'connecting') return '连接中';
+  if (rtState === 'down') return '重连中';
+  return '未连接';
 }
 function fmtCode(code) { return (code || '').replace(/(.{4})/g, '$1 ').trim(); }
+function agoText(ts) {
+  const d = Date.now() - ts;
+  if (d < 60000) return '刚刚';
+  if (d < 3600000) return Math.floor(d / 60000) + ' 分钟前';
+  if (d < DAY) return Math.floor(d / 3600000) + ' 小时前';
+  return fullDate(ts);
+}
+function syncText() {
+  if (syncState === 'busy') return '正在同步…';
+  if (rtState === 'live') return db.meta.last ? '实时同步中 · 上次 ' + agoText(db.meta.last) : '实时同步中';
+  if (rtState === 'connecting') return '正在连接云端…';
+  if (rtState === 'down') return '连接断开了，正在自动重连 · 笔记已存本机';
+  if (syncState === 'err') return '同步失败 · 笔记已存本机，稍后自动重试';
+  if (!db.meta.last) return '等待首次同步';
+  return '上次同步 ' + agoText(db.meta.last);
+}
+function hostOf(u) {
+  try { return new URL(u).host; } catch (e) { return u || ''; }
+}
+
+const IC_CLOUD_UP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 17.5A4 4 0 0 1 6 9.6a5.6 5.6 0 0 1 10.8-1.3A4.2 4.2 0 0 1 18 17.5"/><path d="M12 17.5v-6"/><path d="M9.6 14.4 12 12l2.4 2.4"/></svg>';
+const IC_CLOUD_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 17.5A4 4 0 0 1 6 9.6a5.6 5.6 0 0 1 10.8-1.3A4.2 4.2 0 0 1 18 17.5"/><path d="M9.4 12.8l1.9 1.9 3.4-3.6"/></svg>';
 
 function renderSync() {
-  const has = !!db.meta.code;
+  const has = !!(db.meta.sbUrl && db.meta.sbKey);
   const box = $('#syncBox');
   box.innerHTML = has ? `
     <div class="card">
       <div class="sync-top">
-        <div class="sync-ic">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.2A8 8 0 0 0 6.3 5.6L4 7.8"/><path d="M4 4.2v3.6h3.6"/><path d="M4 12.8a8 8 0 0 0 13.7 5.6L20 16.2"/><path d="M20 19.8v-3.6h-3.6"/></svg>
-        </div>
+        <div class="sync-ic">${IC_CLOUD_OK}</div>
         <div class="sync-txt">
-          <h3>我的同步码</h3>
-          <p>在另一台设备输入这串码即可合并</p>
+          <h3>云端已连接</h3>
+          <p>${esc(hostOf(db.meta.sbUrl))}</p>
         </div>
+        <span class="pill ${rtDotClass()}" id="rtPill">${rtLabel()}</span>
       </div>
+      <p class="field-label">空间码</p>
       <div class="code-box">
         <code id="codeTxt">${esc(fmtCode(db.meta.code))}</code>
         <button class="copy" id="btnCopy">复制</button>
       </div>
+      <p class="sync-note">另一台设备打开同一网址，进「同步 → 连接设置」，把同一串空间码粘进去，两端的笔记就会合并。</p>
       <button class="big primary" id="btnSync">立即同步</button>
       <div class="row2">
-        <button class="big ghost" id="btnQR">二维码配对</button>
-        <button class="big ghost" id="btnLeave" style="color:var(--red)">退出</button>
+        <button class="big ghost" id="btnSetup">连接设置</button>
+        <button class="big ghost" id="btnLeave" style="color:var(--red)">断开</button>
       </div>
-      <div class="status"><i class="sd2 ${syncDotClass()}"></i><span id="syncStatusTxt">${esc(syncText())}</span></div>
+      <div class="status"><i class="sd2 ${rtDotClass()}"></i><span id="syncStatusTxt">${esc(syncText())}</span></div>
     </div>` : `
     <div class="card">
       <div class="sync-top">
-        <div class="sync-ic">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 17.5A4 4 0 0 1 6 9.6a5.6 5.6 0 0 1 10.8-1.3A4.2 4.2 0 0 1 18 17.5"/><path d="M12 11.5v6"/><path d="M9.6 15.2 12 17.6l2.4-2.4"/></svg>
-        </div>
+        <div class="sync-ic">${IC_CLOUD_UP}</div>
         <div class="sync-txt">
-          <h3>开启双端同步</h3>
-          <p>一台设备创建同步码，另一台输入</p>
+          <h3>连接云端</h3>
+          <p>数据永久保存 · 手机电脑实时互通</p>
         </div>
       </div>
-      <button class="big primary" id="btnCreate">创建同步码</button>
-      <div class="row2">
-        <button class="big ghost" id="btnJoin">已有同步码</button>
-      </div>
+      <ol class="steps">
+        <li><b>开项目</b>：supabase.com 用 GitHub 登录，新建项目，区域选 Singapore</li>
+        <li><b>建表</b>：左侧 SQL Editor，粘贴下面这段 SQL，点 Run</li>
+        <li><b>拿钥匙</b>：Project Settings → API，复制 Project URL 和 anon public key</li>
+        <li><b>填进来</b>：点下面按钮粘贴；空间码留空会自动生成</li>
+      </ol>
+      <button class="big ghost" id="btnSql">复制建表 SQL</button>
+      <button class="big primary" id="btnSetup">填写连接信息</button>
     </div>`;
 
   const extra = $('#syncExtra');
@@ -302,6 +390,10 @@ function renderSync() {
         <span class="cname">自动同步</span>
         <label class="switch"><input type="checkbox" id="swAuto" ${db.meta.auto ? 'checked' : ''}><i></i></label>
       </div>
+      <div class="cell">
+        <span class="cname">离线记录</span>
+        <span class="cnt" style="font-size:13px">始终开启</span>
+      </div>
     </div>
     <div class="group-h">数据</div>
     <div class="card list">
@@ -309,7 +401,7 @@ function renderSync() {
       <button class="cell" id="btnImport"><span class="cname">导入备份合并</span><span class="chev">›</span></button>
       <button class="cell danger" id="btnClear"><span class="cname">清空本机笔记</span><span class="chev">›</span></button>
     </div>
-    <p class="foot">笔记先存在本机，随时可离线使用；<br>设置同步码后，两端按时间自动合并，不会互相覆盖。</p>`;
+    <p class="foot">笔记先写进本机数据库，联网后自动推到云端；<br>两台设备按修改时间合并，不会互相覆盖。</p>`;
 
   bindSyncEvents();
 }
@@ -318,7 +410,23 @@ function updateSyncStatus() {
   const el = $('#syncStatusTxt');
   if (el) el.textContent = syncText();
   const dot = $('#syncBox .status .sd2');
-  if (dot) dot.className = 'sd2 ' + syncDotClass();
+  if (dot) dot.className = 'sd2 ' + rtDotClass();
+  const pill = $('#rtPill');
+  if (pill) { pill.className = 'pill ' + rtDotClass(); pill.textContent = rtLabel(); }
+}
+
+/* 勾选完成 / 取消完成 */
+function toggleDone(id) {
+  const n = db.notes.find(x => x.id === id && !x.del);
+  if (!n) return;
+  n.done = !n.done;
+  n.u = Date.now();
+  if (n.done) { n.cd = n.u; ui.showDone = false; } else { n.cd = 0; }
+  persist();
+  renderHome();
+  renderCats();
+  toast(n.done ? '已完成 · 收进底部「已完成」' : '已恢复');
+  scheduleSync();
 }
 
 /* ---------- 6. 面板（Sheet） ---------- */

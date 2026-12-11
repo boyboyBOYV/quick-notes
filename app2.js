@@ -12,15 +12,16 @@ function openDetail(id) {
         <button class="sh-btn strong" id="dEdit">编辑</button>
       </div>
       <div class="sh-body">
-        <div class="sd">
+        <div class="sd${n.done ? ' done' : ''}">
           <div class="sd-meta">
             <button class="tag" id="dCat"><i style="background:${cat.c}"></i><span>${esc(cat.name)}</span></button>
             <span class="tm">${fullStamp(n.c)}</span>
           </div>
-          ${(n.u && n.c && n.u > n.c) ? `<div class="sd-edited">更新于 ${fullStamp(n.u)}</div>` : ''}
+          ${n.done ? `<div class="sd-edited ok">已完成 · ${fullStamp(n.cd || n.u || n.c)}</div>` : ((n.u && n.c && n.u > n.c) ? `<div class="sd-edited">更新于 ${fullStamp(n.u)}</div>` : '')}
           ${n.text ? `<div class="sd-text">${esc(n.text)}</div>` : ''}
           ${(n.imgs && n.imgs.length) ? `<div class="sd-imgs">${n.imgs.map((s, i) => `<img src="${s}" alt="" data-view="${i}">`).join('')}</div>` : ''}
           <div class="sd-acts">
+            <button class="act${n.done ? '' : ' go'}" id="dDone">${n.done ? '取消完成' : '标记完成'}</button>
             <button class="act" id="dMove">改分类</button>
             <button class="act danger" id="dDel">删除</button>
           </div>
@@ -31,6 +32,10 @@ function openDetail(id) {
   $('#dClose').addEventListener('click', closeSheet);
   $('#dEdit').addEventListener('click', () => { closeSheet(); setTimeout(() => openCompose(id), 220); });
   $('#dCat').addEventListener('click', () => openCatPicker(id));
+  $('#dDone').addEventListener('click', () => {
+    closeSheet();
+    setTimeout(() => toggleDone(id), 180);
+  });
   $('#dMove').addEventListener('click', () => openCatPicker(id));
   $('#dDel').addEventListener('click', () => {
     closeSheet();
@@ -129,8 +134,9 @@ function openCatEditor(catId) {
   });
   const delBtn = $('#kDel');
   if (delBtn) delBtn.addEventListener('click', () => {
-    if (db.cats.length <= 2) { toast('至少保留两个分类'); return; }
-    db.cats = db.cats.filter(c => c.id !== catId);
+    if (liveCats().length <= 2) { toast('至少保留两个分类'); return; }
+    const dead = db.cats.find(c => c.id === catId);
+    if (dead) { dead.del = true; dead.u = Date.now(); }
     db.notes.forEach(n => { if (n.catId === catId && !n.del) { n.catId = ''; n.u = Date.now(); } });
     closeSheet();
     persist(); renderCats(); renderHome();
@@ -140,54 +146,50 @@ function openCatEditor(catId) {
   setTimeout(() => { const el = $('#kName'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } }, 400);
 }
 
-/* ---------- 10. 同步 ---------- */
-const SYNC_BASE = 'https://jsonblob.com/api/jsonBlob';
+/* ---------- 10. 同步：Supabase 云端（实时） ---------- */
+const SB_SDK_URLS = [
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js',
+  'https://unpkg.com/@supabase/supabase-js@2.45.4/dist/umd/supabase.js'
+];
+const T_NOTE = 'qn_notes';
+const T_CAT = 'qn_cats';
 
-async function fetchT(url, opts, ms) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), ms || 12000);
-  try {
-    const r = await fetch(url, Object.assign({}, opts, { signal: ctrl.signal }));
-    return r;
-  } finally {
-    clearTimeout(timer);
+let sb = null;
+let sbCh = null;
+let syncTimer = null;
+let syncing = false;
+let syncAgain = false;
+let retryTimer = null;
+let retryDelay = 3000;
+
+function loadScriptOnce(src) {
+  return new Promise((res, rej) => {
+    const el = document.createElement('script');
+    el.src = src; el.async = true;
+    el.onload = () => res();
+    el.onerror = () => rej(new Error('load fail'));
+    document.head.appendChild(el);
+  });
+}
+async function ensureSDK() {
+  if (window.supabase && window.supabase.createClient) return true;
+  for (const src of SB_SDK_URLS) {
+    try { await loadScriptOnce(src); } catch (e) { }
+    if (window.supabase && window.supabase.createClient) return true;
   }
+  return false;
 }
 
-async function cloudCreate(doc) {
-  const r = await fetchT(SYNC_BASE, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-    body: JSON.stringify(doc)
-  }, 15000);
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  let id = '';
-  const loc = r.headers.get('Location') || r.headers.get('location');
-  if (loc) id = loc.split('/').filter(Boolean).pop();
-  if (!id) {
-    try { const j = await r.clone().json(); id = j.id || j.blobId || j.key || ''; } catch (e) { }
-  }
-  return id;
-}
-async function cloudGet(id) {
-  const r = await fetchT(SYNC_BASE + '/' + encodeURIComponent(id), { headers: { 'Accept': 'application/json' }, cache: 'no-store' }, 12000);
-  if (r.status === 404) return null;
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  return await r.json();
-}
-async function cloudPut(id, doc) {
-  const r = await fetchT(SYNC_BASE + '/' + encodeURIComponent(id), {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(doc)
-  }, 20000);
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  return true;
+function newSpace() {
+  const A = 'abcdefghijkmnpqrstuvwxyz23456789';
+  let s = '';
+  for (let i = 0; i < 14; i++) s += A[Math.floor(Math.random() * A.length)];
+  return 'qn' + s;
 }
 
 function snapshot() {
   return {
-    v: 1,
+    v: 2,
     notes: JSON.parse(JSON.stringify(db.notes)),
     cats: JSON.parse(JSON.stringify(db.cats)),
     t: Date.now()
@@ -214,96 +216,201 @@ function mergeDoc(a, b) {
     if (!p || (c.u || 0) >= (p.u || 0)) cmap.set(c.id, c);
   });
 
-  return { v: 1, notes: Array.from(map.values()), cats: Array.from(cmap.values()), t: Date.now() };
+  return { v: 2, notes: Array.from(map.values()), cats: Array.from(cmap.values()), t: Date.now() };
 }
 
-let syncTimer = null;
-let syncing = false;
+/* ---- 连接 ---- */
+async function probe() {
+  const r = await sb.from(T_NOTE).select('id').limit(1);
+  if (r.error) throw r.error;
+  return true;
+}
+
+async function connectCloud(silent) {
+  if (!db.meta.sbUrl || !db.meta.sbKey) return false;
+  syncState = 'busy'; rtState = 'connecting'; updateSyncStatus();
+  const ok = await ensureSDK();
+  if (!ok) {
+    syncState = 'err'; rtState = 'off'; updateSyncStatus();
+    if (!silent) toast('云端组件加载失败，检查网络后重试');
+    return false;
+  }
+  try {
+    sb = window.supabase.createClient(db.meta.sbUrl, db.meta.sbKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
+    });
+  } catch (e) {
+    sb = null; syncState = 'err'; rtState = 'off'; updateSyncStatus();
+    if (!silent) toast('连接信息格式不对');
+    return false;
+  }
+  if (!db.meta.code) { db.meta.code = newSpace(); await doPersist(); }
+
+  try { await probe(); }
+  catch (e) {
+    sb = null; syncState = 'err'; rtState = 'off'; updateSyncStatus();
+    const msg = String((e && (e.message || e.hint || e.details)) || '');
+    if (/does not exist|schema cache|relation|找不到/i.test(msg)) { if (!silent) toast('云端还没建表，先跑一遍建表 SQL'); }
+    else if (/JWT|api key|Invalid|invalid/i.test(msg)) { if (!silent) toast('anon key 不对，重新复制一次'); }
+    else if (/fetch|network|Failed/i.test(msg)) { if (!silent) toast('连不上云端，检查网络'); }
+    else if (!silent) toast('连接失败：' + msg.slice(0, 36));
+    return false;
+  }
+
+  subscribeRealtime();
+  await syncNow(silent);
+  retryDelay = 3000;
+  return true;
+}
+
+function subscribeRealtime() {
+  if (!sb) return;
+  if (sbCh) { try { sb.removeChannel(sbCh); } catch (e) { } sbCh = null; }
+  rtState = 'connecting'; updateSyncStatus();
+  const space = db.meta.code;
+  sbCh = sb.channel('qn-' + space)
+    .on('postgres_changes', { event: '*', schema: 'public', table: T_NOTE, filter: 'space=eq.' + space }, p => onRemote('note', p.new))
+    .on('postgres_changes', { event: '*', schema: 'public', table: T_CAT, filter: 'space=eq.' + space }, p => onRemote('cat', p.new))
+    .subscribe(st => {
+      if (st === 'SUBSCRIBED') { rtState = 'live'; if (syncState !== 'busy') syncState = 'ok'; }
+      else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') { rtState = 'down'; scheduleRetry(); }
+      else if (st === 'CONNECTING') { rtState = 'connecting'; }
+      updateSyncStatus();
+      if (ui.tab === 'sync') renderSync();
+    });
+}
+
+function scheduleRetry() {
+  clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => {
+    if (!db.meta.sbUrl || !db.meta.sbKey) return;
+    if (!navigator.onLine) { scheduleRetry(); return; }
+    connectCloud(true);
+  }, retryDelay);
+  retryDelay = Math.min(Math.round(retryDelay * 1.6), 30000);
+}
+
+/* ---- 收到别的设备的改动 ---- */
+function applyRemote(kind, p) {
+  if (!p || !p.id) return false;
+  if (kind === 'note') {
+    const cur = db.notes.find(n => n.id === p.id);
+    if (!cur) { db.notes.push(p); return true; }
+    if ((p.u || p.c || 0) > (cur.u || cur.c || 0)) { Object.assign(cur, p); return true; }
+    return false;
+  }
+  const cur = db.cats.find(c => c.id === p.id);
+  if (!cur) { db.cats.push(p); return true; }
+  if ((p.u || 0) > (cur.u || 0)) { Object.assign(cur, p); return true; }
+  return false;
+}
+
+function onRemote(kind, row) {
+  if (!row) return;
+  if (!applyRemote(kind, row.payload)) return;
+  db.meta.last = Date.now();
+  if (ui.tab !== 'sync') syncState = 'ok';
+  persist();
+  renderHome(); renderCats();
+  updateSyncStatus();
+  toast(kind === 'note' ? '另一台设备更新了笔记' : '分类已更新', 1400);
+}
+
+/* ---- 同步流程 ---- */
 function scheduleSync() {
-  if (!db.meta.auto || !db.meta.code) return;
+  if (!db.meta.sbUrl || !db.meta.sbKey || !db.meta.code) return;
+  if (!db.meta.auto) return;
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => syncNow(true), 2200);
+  syncTimer = setTimeout(() => syncNow(true), 700);
+}
+
+async function idMap(table, space) {
+  const r = await sb.from(table).select('id,updated_at').eq('space', space);
+  if (r.error) throw r.error;
+  const m = new Map();
+  (r.data || []).forEach(row => m.set(row.id, row.updated_at || 0));
+  return m;
+}
+
+async function pushNewer(table, space, arr, remoteMap) {
+  const rows = arr
+    .filter(x => !remoteMap.has(x.id) || (x.u || x.c || 0) > (remoteMap.get(x.id) || 0))
+    .map(x => ({ id: x.id, space: space, payload: x, updated_at: x.u || x.c || 0 }));
+  if (!rows.length) return 0;
+  for (let i = 0; i < rows.length; i += 30) {
+    const chunk = rows.slice(i, i + 30);
+    const r = await sb.from(table).upsert(chunk);
+    if (r.error) {
+      for (const row of chunk) {
+        const one = await sb.from(table).upsert(row);
+        if (one.error) throw one.error;
+      }
+    }
+  }
+  return rows.length;
+}
+
+async function pullNewer(table, space, remoteMap, kind) {
+  const localMap = new Map();
+  (kind === 'note' ? db.notes : db.cats).forEach(x => localMap.set(x.id, x.u || x.c || 0));
+  const ids = [];
+  remoteMap.forEach((ut, id) => { if ((ut || 0) > (localMap.get(id) || 0)) ids.push(id); });
+  if (!ids.length) return 0;
+  let changed = 0;
+  for (let i = 0; i < ids.length; i += 100) {
+    const part = ids.slice(i, i + 100);
+    const r = await sb.from(table).select('id,payload').in('id', part);
+    if (r.error) throw r.error;
+    (r.data || []).forEach(row => { if (applyRemote(kind, row.payload)) changed++; });
+  }
+  if (changed) await doPersist();
+  return changed;
 }
 
 async function syncNow(silent) {
-  if (!db.meta.code) { if (!silent) toast('先创建或输入同步码'); return; }
-  if (syncing) return;
+  if (!db.meta.sbUrl || !db.meta.sbKey) { if (!silent) toast('先填写云端连接信息'); return; }
+  if (!sb) { const ok = await connectCloud(silent); if (!ok) return; }
+  if (!db.meta.code) { if (!silent) toast('缺少空间码'); return; }
+  if (syncing) { syncAgain = true; return; }
+
   syncing = true;
-  syncState = 'busy'; updateSyncStatus();
+  if (!silent) { syncState = 'busy'; updateSyncStatus(); }
   try {
-    let remote = null;
-    try { remote = await cloudGet(db.meta.code); } catch (e) { throw e; }
-    const local = snapshot();
-    const merged = remote ? mergeDoc(local, remote) : local;
+    const space = db.meta.code;
+    const mN = await idMap(T_NOTE, space);
+    const mC = await idMap(T_CAT, space);
+    await pushNewer(T_NOTE, space, db.notes, mN);
+    await pushNewer(T_CAT, space, db.cats, mC);
 
-    // 先在本地合并，界面立刻更新
-    db.notes = merged.notes;
-    db.cats = merged.cats.length ? merged.cats : db.cats;
-    await doPersist();
-    renderHome(); renderCats();
-
-    await cloudPut(db.meta.code, merged);
+    const c1 = await pullNewer(T_NOTE, space, await idMap(T_NOTE, space), 'note');
+    const c2 = await pullNewer(T_CAT, space, await idMap(T_CAT, space), 'cat');
 
     db.meta.last = Date.now();
     syncState = 'ok';
     await doPersist();
+    if (c1 || c2) { renderHome(); renderCats(); }
     updateSyncStatus();
-    if (!silent) toast('已同步');
+    if (ui.tab === 'sync') renderSync();
+    if (!silent) toast('已同步 · 云端 ' + (await idMap(T_NOTE, space)).size + ' 条');
   } catch (e) {
     syncState = 'err';
     updateSyncStatus();
-    if (!silent) toast('同步失败，笔记已保存在本机');
+    if (!silent) toast('同步失败：' + String((e && e.message) || '网络问题').slice(0, 36));
   } finally {
     syncing = false;
-    renderSync();
+    if (syncAgain) { syncAgain = false; setTimeout(() => syncNow(true), 300); }
   }
 }
 
+/* ---- 同步页交互 ---- */
 function bindSyncEvents() {
   const q = id => document.getElementById(id);
 
-  if (q('btnCreate')) q('btnCreate').addEventListener('click', async () => {
-    const btn = q('btnCreate');
-    btn.textContent = '正在创建…'; btn.style.opacity = '.7';
-    try {
-      const doc = snapshot();
-      const id = await cloudCreate(doc);
-      if (!id) throw new Error('no id');
-      db.meta.code = id;
-      db.meta.last = Date.now();
-      syncState = 'ok';
-      await doPersist();
-      renderSync();
-      toast('同步码已创建');
-    } catch (e) {
-      btn.textContent = '创建同步码'; btn.style.opacity = '';
-      toast('网络受限，暂时无法创建，请稍后再试');
-    }
-  });
-
-  if (q('btnJoin')) q('btnJoin').addEventListener('click', openJoinSheet);
-
-  if (q('btnCopy')) q('btnCopy').addEventListener('click', async () => {
-    const text = db.meta.code;
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(text);
-      else throw new Error('no clipboard');
-      toast('同步码已复制');
-    } catch (e) {
-      const ta = document.createElement('textarea');
-      ta.value = text; document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); toast('同步码已复制'); } catch (_) { toast('请长按复制'); }
-      ta.remove();
-    }
-  });
-
+  if (q('btnSql')) q('btnSql').addEventListener('click', () => copyText(SUPABASE_SQL, '建表 SQL 已复制'));
+  if (q('btnSetup')) q('btnSetup').addEventListener('click', openConnectSheet);
+  if (q('btnCopy')) q('btnCopy').addEventListener('click', () => copyText(db.meta.code, '空间码已复制'));
   if (q('btnSync')) q('btnSync').addEventListener('click', () => syncNow(false));
-  if (q('btnQR')) q('btnQR').addEventListener('click', openQR);
-  if (q('btnLeave')) q('btnLeave').addEventListener('click', () => {
-    db.meta.code = ''; db.meta.last = 0;
-    persist(); renderSync();
-    toast('已退出同步，笔记仍在本机');
-  });
+  if (q('btnLeave')) q('btnLeave').addEventListener('click', confirmLeave);
 
   const sw = q('swAuto');
   if (sw) sw.addEventListener('change', () => {
@@ -318,83 +425,102 @@ function bindSyncEvents() {
   if (q('btnClear')) q('btnClear').addEventListener('click', confirmClear);
 }
 
-function openJoinSheet() {
+async function copyText(text, okMsg) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      toast(okMsg);
+      return;
+    }
+    throw new Error('no clipboard');
+  } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (_) { }
+    ta.remove();
+    toast(ok ? okMsg : '复制失败，请长按选择');
+  }
+}
+
+function openConnectSheet() {
   openSheet({
     cls: 'auto',
     html: `
-      <div class="sh-head"><button class="sh-btn" id="jCancel">取消</button><div class="sh-title">输入同步码</div><button class="sh-btn" style="visibility:hidden">取消</button></div>
+      <div class="sh-head">
+        <button class="sh-btn" id="sbCancel">取消</button>
+        <div class="sh-title">云端连接</div>
+        <button class="sh-btn" style="visibility:hidden">取消</button>
+      </div>
       <div class="sh-body sheet-pad">
-        <p class="sheet-desc">在另一台设备「同步」页复制同步码，粘贴到这里，两端的笔记就会合并。</p>
-        <input class="input code" id="jCode" placeholder="粘贴同步码" autocomplete="off" spellcheck="false">
-        <button class="big primary" id="jOk" style="margin-top:16px">连接并合并</button>
+        <p class="sheet-desc">在 Supabase 项目里 Project Settings → API 能找到这两个值。第二台设备连同一个项目、同一个空间码。</p>
+        <p class="field-label">Project URL</p>
+        <input class="input" id="fUrl" placeholder="https://xxxx.supabase.co" value="${esc(db.meta.sbUrl || '')}" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url">
+        <p class="field-label">anon public key</p>
+        <textarea class="input key" id="fKey" rows="3" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6…" autocapitalize="off" autocorrect="off" spellcheck="false">${esc(db.meta.sbKey || '')}</textarea>
+        <p class="field-label">空间码（第二台设备填，留空自动生成）</p>
+        <input class="input code" id="fCode" placeholder="留空就行" value="${esc(db.meta.code || '')}" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <button class="big primary" id="fOk" style="margin-top:20px">连接</button>
+        <button class="big ghost" id="fSql" style="margin-top:10px">复制建表 SQL</button>
       </div>`
   });
-  const inp = $('#jCode');
-  setTimeout(() => inp.focus(), 400);
-  $('#jCancel').addEventListener('click', closeSheet);
-  $('#jOk').addEventListener('click', async () => {
-    const code = (inp.value || '').replace(/\s|-/g, '');
-    if (!code) { toast('请输入同步码'); return; }
-    const btn = $('#jOk');
+
+  $('#sbCancel').addEventListener('click', closeSheet);
+  $('#fSql').addEventListener('click', () => copyText(SUPABASE_SQL, '建表 SQL 已复制'));
+  $('#fOk').addEventListener('click', async () => {
+    const url = ($('#fUrl').value || '').trim().replace(/\/+$/, '');
+    const key = ($('#fKey').value || '').trim();
+    const code = ($('#fCode').value || '').trim().toLowerCase().replace(/[\s\-]/g, '');
+    if (!/^https:\/\/[a-z0-9-]+\.supabase\.(co|in)$/i.test(url)) { toast('Project URL 应该形如 https://xxx.supabase.co'); return; }
+    if (key.length < 30) { toast('anon key 看起来不完整'); return; }
+    if (code && !/^[a-z0-9]{4,32}$/.test(code)) { toast('空间码格式不对'); return; }
+
+    const prev = { url: db.meta.sbUrl, key: db.meta.sbKey, code: db.meta.code };
+    db.meta.sbUrl = url; db.meta.sbKey = key; db.meta.code = code || newSpace();
+    await doPersist();
+
+    const btn = $('#fOk');
     btn.textContent = '正在连接…'; btn.style.opacity = '.7';
-    try {
-      const remote = await cloudGet(code);
-      if (!remote) { btn.textContent = '连接并合并'; btn.style.opacity = ''; toast('找不到这个同步码'); return; }
-      const merged = mergeDoc(snapshot(), remote);
-      db.notes = merged.notes; db.cats = merged.cats.length ? merged.cats : db.cats;
-      db.meta.code = code; db.meta.last = Date.now();
-      syncState = 'ok';
-      await doPersist();
-      await cloudPut(code, merged);
+    const ok = await connectCloud(false);
+    if (ok) {
       closeSheet();
-      renderHome(); renderCats(); renderSync();
-      toast('已连接，笔记已合并');
-    } catch (e) {
-      btn.textContent = '连接并合并'; btn.style.opacity = '';
-      toast('网络受限，连接失败');
+      renderSync();
+      toast('云端已连接');
+    } else {
+      db.meta.sbUrl = prev.url || '';
+      db.meta.sbKey = prev.key || '';
+      db.meta.code = prev.code || '';
+      await doPersist();
+      btn.textContent = '连接'; btn.style.opacity = '';
+      updateSyncStatus();
     }
   });
 }
 
-function openQR() {
+function confirmLeave() {
   openSheet({
     cls: 'auto',
     html: `
-      <div class="sh-head"><button class="sh-btn" id="qClose">关闭</button><div class="sh-title">二维码配对</div><button class="sh-btn" style="visibility:hidden">关闭</button></div>
-      <div class="sh-body">
-        <div class="qr-wrap" id="qrBox"><span style="color:var(--text2);font-size:13px">正在生成…</span></div>
-        <p class="foot" style="padding:4px 24px 24px">在另一台设备上扫这个码<br>也可以直接复制上面的同步码手动输入</p>
+      <div class="sh-head"><button class="sh-btn" id="lvCancel">取消</button><div class="sh-title">断开云端</div><button class="sh-btn" style="visibility:hidden">取消</button></div>
+      <div class="sh-body sheet-pad">
+        <p class="sheet-desc">断开只是这台设备不再连云端，笔记仍在本机，云端的数据也不会被删除。重新填一次连接信息就能接回来。</p>
+        <button class="big danger" id="lvOk">断开连接</button>
       </div>`
   });
-  $('#qClose').addEventListener('click', closeSheet);
-  drawQR(db.meta.code);
-}
-
-/* 极简二维码生成：优先用 jsDelivr 的 qrcode-generator，失败则提示 */
-function drawQR(text) {
-  const box = $('#qrBox');
-  if (!box) return;
-  const fail = () => { box.innerHTML = '<span style="color:var(--text2);font-size:13px;text-align:center;line-height:1.6">二维码加载失败<br>请直接复制同步码</span>'; };
-  const done = () => {
-    try {
-      const qr = qrcode(0, 'M');
-      qr.addData(text);
-      qr.make();
-      box.innerHTML = qr.createImgTag(6, 8);
-      box.className = 'qr-wrap';
-      const img = box.querySelector('img');
-      if (img) { img.style.width = '188px'; img.style.height = '188px'; }
-    } catch (e) { fail(); }
-  };
-  if (window.qrcode) { done(); return; }
-  const timer = setTimeout(() => { if (!$('#qrBox img')) fail(); }, 5000);
-  const load = (src, ok, bad) => {
-    const s = document.createElement('script');
-    s.src = src; s.onload = () => { clearTimeout(timer); ok(); }; s.onerror = bad;
-    document.head.appendChild(s);
-  };
-  load('https://fastly.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js', done, () => {
-    load('https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js', done, () => { clearTimeout(timer); fail(); });
+  $('#lvCancel').addEventListener('click', closeSheet);
+  $('#lvOk').addEventListener('click', async () => {
+    if (sbCh) { try { sb.removeChannel(sbCh); } catch (e) { } sbCh = null; }
+    sb = null;
+    db.meta.sbUrl = ''; db.meta.sbKey = ''; db.meta.code = '';
+    db.meta.last = 0;
+    rtState = 'off'; syncState = 'idle';
+    await doPersist();
+    closeSheet();
+    renderSync();
+    toast('已断开，笔记还在本机');
   });
 }
 
@@ -438,7 +564,7 @@ $('#fileImport').addEventListener('change', async e => {
     await doPersist();
     renderHome(); renderCats();
     toast('已导入并合并 ' + (doc.notes || []).length + ' 条');
-    scheduleSync();
+    if (db.meta.sbUrl) syncNow(true);
   } catch (err) {
     toast('文件格式不对');
   }
@@ -568,6 +694,23 @@ $('#views').addEventListener('click', e => {
   const delBtn = e.target.closest('[data-del]');
   if (delBtn) { delNote(delBtn.dataset.del); return; }
 
+  const ck = e.target.closest('[data-done]');
+  if (ck) {
+    e.preventDefault();
+    ck.classList.toggle('on');
+    const note = ck.closest('.note');
+    if (note) note.classList.toggle('done', ck.classList.contains('on'));
+    setTimeout(() => toggleDone(ck.dataset.done), 170);
+    return;
+  }
+
+  if (e.target.closest('#doneToggle')) {
+    ui.showDone = !ui.showDone;
+    animateNext = true;
+    renderHome();
+    return;
+  }
+
   const chip = e.target.closest('[data-chip]');
   if (chip) {
     ui.cat = chip.dataset.chip;
@@ -679,18 +822,21 @@ async function boot() {
   renderCats();
   renderSync();
 
-  if (db.meta.code && db.meta.auto) {
-    setTimeout(() => syncNow(true), 900);
+  if (db.meta.sbUrl && db.meta.sbKey) {
+    setTimeout(() => connectCloud(true), 600);
   }
 
-  // 回到前台时静默同步
+  // 回到前台、网络恢复时补一次同步
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && db.meta.code && db.meta.auto) {
-      if (Date.now() - (db.meta.last || 0) > 30000) syncNow(true);
+    if (!document.hidden && db.meta.sbUrl && db.meta.sbKey) {
+      if (Date.now() - (db.meta.last || 0) > 20000) syncNow(true);
     }
   });
-  window.addEventListener('focus', () => {
-    if (db.meta.code && db.meta.auto && Date.now() - (db.meta.last || 0) > 60000) syncNow(true);
+  window.addEventListener('online', () => {
+    if (db.meta.sbUrl && db.meta.sbKey) syncNow(true);
+  });
+  window.addEventListener('offline', () => {
+    if (rtState === 'live') { rtState = 'down'; updateSyncStatus(); }
   });
 }
 
