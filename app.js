@@ -352,7 +352,7 @@ function closeSheet() {
 }
 scrim.addEventListener('click', closeSheet);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeSheet(); $('#viewer').classList.remove('on'); return; }
+  if (e.key === 'Escape') { closeSheet(); closeViewer(); return; }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && compose) { e.preventDefault(); saveCompose(); }
 });
 
@@ -382,16 +382,291 @@ document.addEventListener('keydown', e => {
   grab.addEventListener('pointercancel', end);
 })();
 
-/* 图片查看 */
-function viewImage(src) {
-  $('#viewerImg').src = src;
-  const v = $('#viewer');
-  v.classList.add('on');
+/* ---------- 6.4 图片查看：双指缩放 / 双击放大 / 下滑关闭 ---------- */
+const viewerEl = $('#viewer');
+const viewerImg = $('#viewerImg');
+const BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==';
+const V = { s: 1, x: 0, y: 0, box: null, ptrs: new Map(), pinch: null, drag: null, moved: 0, tapT: 0, lastTap: 0 };
+
+function vBox() {
+  const vr = viewerEl.getBoundingClientRect();
+  viewerImg.style.transition = 'none';
+  viewerImg.style.transform = 'none';
+  const r = viewerImg.getBoundingClientRect();
+  V.box = { vw: vr.width, vh: vr.height, l: r.left - vr.left, t: r.top - vr.top, w: r.width, h: r.height };
 }
-$('#viewer').addEventListener('click', () => {
-  $('#viewer').classList.remove('on');
-  setTimeout(() => { $('#viewerImg').src = ''; }, 300);
+function vClamp() {
+  const b = V.box; if (!b) return;
+  const W = b.w * V.s, H = b.h * V.s;
+  V.x = W <= b.vw ? (b.vw - W) / 2 - b.l : Math.min(-b.l, Math.max(b.vw - W - b.l, V.x));
+  V.y = H <= b.vh ? (b.vh - H) / 2 - b.t : Math.min(-b.t, Math.max(b.vh - H - b.t, V.y));
+}
+function vRender(anim) {
+  viewerImg.style.transition = anim ? 'transform .3s cubic-bezier(.22,1.2,.36,1)' : 'none';
+  viewerImg.style.transform = 'translate3d(' + V.x + 'px,' + V.y + 'px,0) scale(' + V.s + ')';
+}
+function vZoomTo(ns, ax, ay, anim) {
+  if (!V.box) return;
+  ns = Math.max(1, Math.min(5, ns));
+  const k = ns / V.s;
+  const u = ax - V.box.l, v = ay - V.box.t;
+  V.x = u - k * (u - V.x);
+  V.y = v - k * (v - V.y);
+  V.s = ns;
+  if (V.s <= 1.001) { V.s = 1; V.x = 0; V.y = 0; }
+  vClamp(); vRender(anim);
+}
+function openViewer(src) {
+  viewerImg.src = src;
+  V.s = 1; V.x = 0; V.y = 0; V.moved = 0;
+  viewerEl.style.opacity = '';
+  viewerEl.classList.add('on');
+  const go = () => { if (!viewerEl.classList.contains('on')) return; vBox(); vClamp(); vRender(false); };
+  if (viewerImg.complete && viewerImg.naturalWidth) go(); else viewerImg.onload = go;
+}
+function closeViewer() {
+  if (!viewerEl.classList.contains('on')) return;
+  viewerEl.classList.remove('on');
+  viewerEl.style.opacity = '';
+  setTimeout(() => {
+    if (viewerEl.classList.contains('on')) return;
+    viewerImg.src = BLANK;
+    viewerImg.style.transform = '';
+    V.s = 1; V.x = 0; V.y = 0;
+  }, 300);
+}
+function viewImage(src) { openViewer(src); }
+
+viewerEl.addEventListener('pointerdown', e => {
+  if (!viewerEl.classList.contains('on')) return;
+  V.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (V.ptrs.size === 1) {
+    V.moved = 0;
+    V.drag = { x0: e.clientX, y0: e.clientY, tx: V.x, ty: V.y, s0: V.s };
+  } else if (V.ptrs.size === 2 && V.box) {
+    const arr = Array.from(V.ptrs.values());
+    const a = arr[0], b = arr[1];
+    const vr = viewerEl.getBoundingClientRect();
+    V.pinch = {
+      d0: Math.hypot(a.x - b.x, a.y - b.y) || 1,
+      s0: V.s, x0: V.x, y0: V.y,
+      mx0: (a.x + b.x) / 2 - vr.left,
+      my0: (a.y + b.y) / 2 - vr.top
+    };
+    V.drag = null;
+  }
+  try { viewerEl.setPointerCapture(e.pointerId); } catch (_) { }
 });
+
+viewerEl.addEventListener('pointermove', e => {
+  if (!V.ptrs.has(e.pointerId) || !V.box) return;
+  V.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const vr = viewerEl.getBoundingClientRect();
+  if (V.ptrs.size >= 2 && V.pinch) {
+    const arr = Array.from(V.ptrs.values());
+    const a = arr[0], b = arr[1];
+    const d = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+    const ns = Math.max(1, Math.min(5, V.pinch.s0 * d / V.pinch.d0));
+    const k = ns / V.pinch.s0;
+    const mx = (a.x + b.x) / 2 - vr.left, my = (a.y + b.y) / 2 - vr.top;
+    V.s = ns;
+    V.x = mx - V.box.l - k * (V.pinch.mx0 - V.box.l - V.pinch.x0);
+    V.y = my - V.box.t - k * (V.pinch.my0 - V.box.t - V.pinch.y0);
+    V.moved = 99;
+    vClamp(); vRender(false);
+  } else if (V.drag) {
+    const dx = e.clientX - V.drag.x0, dy = e.clientY - V.drag.y0;
+    V.moved = Math.max(V.moved, Math.hypot(dx, dy));
+    if (V.drag.s0 <= 1.02 && dy > 0) {
+      V.y = dy * 0.8;
+      viewerEl.style.opacity = String(Math.max(.3, 1 - dy / 520));
+    } else {
+      V.x = V.drag.tx + dx;
+      V.y = V.drag.ty + dy;
+      vClamp();
+    }
+    vRender(false);
+  }
+  if (e.cancelable) e.preventDefault();
+}, { passive: false });
+
+function vEnd(e) {
+  if (!V.ptrs.has(e.pointerId)) return;
+  V.ptrs.delete(e.pointerId);
+  if (V.ptrs.size > 0) return;
+
+  const wasTap = V.moved < 8 && !V.pinch;
+  const draggedDown = V.drag && V.drag.s0 <= 1.02 && V.y > 110;
+  V.pinch = null; V.drag = null;
+
+  if (draggedDown) { closeViewer(); return; }
+  vClamp(); vRender(true);
+
+  if (!wasTap) return;
+  const now = Date.now();
+  const vr = viewerEl.getBoundingClientRect();
+  const ax = e.clientX - vr.left, ay = e.clientY - vr.top;
+  if (now - V.lastTap < 300) {
+    clearTimeout(V.tapT); V.lastTap = 0;
+    if (V.s > 1.2) vZoomTo(1, ax, ay, true);
+    else vZoomTo(2.6, ax, ay, true);
+    return;
+  }
+  V.lastTap = now;
+  V.tapT = setTimeout(() => {
+    if (V.s > 1.05) vZoomTo(1, vr.width / 2, vr.height / 2, true);
+    else closeViewer();
+  }, 300);
+}
+viewerEl.addEventListener('pointerup', vEnd);
+viewerEl.addEventListener('pointercancel', vEnd);
+viewerEl.addEventListener('wheel', e => {
+  if (!viewerEl.classList.contains('on') || !V.box) return;
+  e.preventDefault();
+  const vr = viewerEl.getBoundingClientRect();
+  vZoomTo(V.s * Math.exp(-e.deltaY * 0.0022), e.clientX - vr.left, e.clientY - vr.top, false);
+}, { passive: false });
+window.addEventListener('resize', () => { if (viewerEl.classList.contains('on')) { vBox(); vClamp(); vRender(false); } });
+
+/* ---------- 6.5 框选裁剪 ---------- */
+let cropUI = null;
+function openCrop(src, onDone) {
+  if (cropUI) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'crop';
+  wrap.innerHTML =
+    '<div class="crop-bar">' +
+    '<button class="crop-btn" data-c="cancel">取消</button>' +
+    '<div class="crop-title">框选要保留的部分</div>' +
+    '<button class="crop-btn strong" data-c="done">完成</button>' +
+    '</div>' +
+    '<div class="crop-stage">' +
+    '<img id="cropImg" alt="" draggable="false">' +
+    '<div class="crop-sel" id="cropSel">' +
+    '<span class="gl" style="left:33.33%;top:0;bottom:0;width:1px"></span>' +
+    '<span class="gl" style="left:66.66%;top:0;bottom:0;width:1px"></span>' +
+    '<span class="gl" style="left:0;right:0;top:33.33%;height:1px"></span>' +
+    '<span class="gl" style="left:0;right:0;top:66.66%;height:1px"></span>' +
+    '<i class="h nw" data-k="nw"></i><i class="h ne" data-k="ne"></i>' +
+    '<i class="h sw" data-k="sw"></i><i class="h se" data-k="se"></i>' +
+    '</div>' +
+    '</div>' +
+    '<p class="crop-tip">拖四角缩放 · 框内移动 · 框外拖动可重新框选</p>';
+  document.body.appendChild(wrap);
+  cropUI = wrap;
+
+  const stage = wrap.querySelector('.crop-stage');
+  const img = wrap.querySelector('#cropImg');
+  const selEl = wrap.querySelector('#cropSel');
+  const st = { box: null, sel: null };
+  const MIN = 56;
+
+  const draw = (x, y, w, h, anim) => {
+    st.sel = { x: x, y: y, w: w, h: h };
+    selEl.style.transition = anim ? '' : 'none';
+    selEl.style.left = x + 'px';
+    selEl.style.top = y + 'px';
+    selEl.style.width = Math.max(1, w) + 'px';
+    selEl.style.height = Math.max(1, h) + 'px';
+  };
+  const layout = () => {
+    const sr = stage.getBoundingClientRect(), ir = img.getBoundingClientRect();
+    st.box = { x: ir.left - sr.left, y: ir.top - sr.top, w: ir.width, h: ir.height };
+    const w = st.box.w * 0.86, h = st.box.h * 0.86;
+    draw(st.box.x + (st.box.w - w) / 2, st.box.y + (st.box.h - h) / 2, w, h, false);
+    requestAnimationFrame(() => { selEl.style.transition = ''; });
+  };
+  img.onload = layout;
+  if (img.complete && img.naturalWidth) layout();
+
+  let g = null;
+  const onDown = e => {
+    if (!st.box) return;
+    const k = e.target.dataset ? e.target.dataset.k : null;
+    const inSel = !!e.target.closest('.crop-sel');
+    if (!inSel && !k) {
+      const sr = stage.getBoundingClientRect();
+      const px = e.clientX - sr.left, py = e.clientY - sr.top;
+      g = { mode: 'new', px: px, py: py, prev: { x: st.sel.x, y: st.sel.y, w: st.sel.w, h: st.sel.h } };
+      draw(px, py, 0, 0, false);
+    } else {
+      g = { mode: k || 'move', sx: e.clientX, sy: e.clientY, sel0: { x: st.sel.x, y: st.sel.y, w: st.sel.w, h: st.sel.h } };
+    }
+    selEl.classList.add('drag');
+    try { stage.setPointerCapture(e.pointerId); } catch (_) { }
+    e.preventDefault();
+  };
+  const onMove = e => {
+    if (!g || !st.box) return;
+    const b = st.box;
+    if (g.mode === 'new') {
+      const sr = stage.getBoundingClientRect();
+      const cx = Math.min(Math.max(e.clientX - sr.left, b.x), b.x + b.w);
+      const cy = Math.min(Math.max(e.clientY - sr.top, b.y), b.y + b.h);
+      draw(Math.min(cx, g.px), Math.min(cy, g.py), Math.abs(cx - g.px), Math.abs(cy - g.py), false);
+    } else if (g.mode === 'move') {
+      const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
+      const s0 = g.sel0;
+      draw(
+        Math.min(Math.max(s0.x + dx, b.x), b.x + b.w - s0.w),
+        Math.min(Math.max(s0.y + dy, b.y), b.y + b.h - s0.h),
+        s0.w, s0.h, false
+      );
+    } else {
+      const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
+      const s0 = g.sel0;
+      let l = s0.x, t = s0.y, r = s0.x + s0.w, bo = s0.y + s0.h;
+      if (g.mode.indexOf('w') >= 0) l = Math.min(Math.max(s0.x + dx, b.x), r - MIN);
+      if (g.mode.indexOf('e') >= 0) r = Math.max(Math.min(s0.x + s0.w + dx, b.x + b.w), l + MIN);
+      if (g.mode.indexOf('n') >= 0) t = Math.min(Math.max(s0.y + dy, b.y), bo - MIN);
+      if (g.mode.indexOf('s') >= 0) bo = Math.max(Math.min(s0.y + s0.h + dy, b.y + b.h), t + MIN);
+      draw(l, t, r - l, bo - t, false);
+    }
+    if (e.cancelable) e.preventDefault();
+  };
+  const onUp = () => {
+    if (!g) return;
+    const wasNew = g.mode === 'new';
+    const prev = g.prev;
+    g = null;
+    selEl.classList.remove('drag');
+    if (wasNew && (st.sel.w < MIN || st.sel.h < MIN)) {
+      const s = prev || { x: st.box.x, y: st.box.y, w: st.box.w, h: st.box.h };
+      draw(s.x, s.y, s.w, s.h, true);
+    } else {
+      selEl.style.transition = '';
+    }
+  };
+  stage.addEventListener('pointerdown', onDown);
+  stage.addEventListener('pointermove', onMove, { passive: false });
+  stage.addEventListener('pointerup', onUp);
+  stage.addEventListener('pointercancel', onUp);
+
+  const closeCrop = () => {
+    wrap.classList.remove('on');
+    setTimeout(() => { if (cropUI === wrap) cropUI = null; wrap.remove(); }, 260);
+  };
+  const done = () => {
+    if (!st.box || !st.sel) { closeCrop(); return; }
+    const b = st.box, s = st.sel;
+    const nw = img.naturalWidth || 1, nh = img.naturalHeight || 1;
+    const sx = Math.max(0, Math.round((s.x - b.x) / b.w * nw));
+    const sy = Math.max(0, Math.round((s.y - b.y) / b.h * nh));
+    const sw = Math.max(1, Math.min(nw - sx, Math.round(s.w / b.w * nw)));
+    const sh = Math.max(1, Math.min(nh - sy, Math.round(s.h / b.h * nh)));
+    const cv = document.createElement('canvas');
+    cv.width = sw; cv.height = sh;
+    cv.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+    let out = src;
+    try { out = cv.toDataURL('image/jpeg', 0.92); } catch (_) { }
+    closeCrop();
+    if (onDone) onDone(out);
+  };
+  wrap.querySelector('[data-c="cancel"]').addEventListener('click', closeCrop);
+  wrap.querySelector('[data-c="done"]').addEventListener('click', done);
+  requestAnimationFrame(() => wrap.classList.add('on'));
+  img.src = src;
+}
 
 /* ---------- 7. 速记面板 ---------- */
 let compose = null;
@@ -420,6 +695,7 @@ function openCompose(editId) {
         <p class="c-time">${(editing ? '记录于 ' + fullStamp(editing.c) : '记录于 ' + fullStamp(compose.startedAt))}</p>
         <textarea class="ta" id="cText" placeholder="记下这个知识点…" spellcheck="false">${editing ? esc(editing.text) : ''}</textarea>
         <div class="c-imgs" id="cImgs"></div>
+        <p class="c-img-tip" id="cImgHint" style="display:none">点照片可框选裁剪 · 最多 12 张</p>
         <div class="c-tools">
           <button class="tool" id="cCam">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5h3l1.6-2.3h7.8l1.6 2.3h3v10.2a1.3 1.3 0 0 1-1.3 1.3H4.8a1.3 1.3 0 0 1-1.3-1.3z"/><circle cx="12" cy="13.6" r="3.4"/></svg>
@@ -476,24 +752,43 @@ function openCompose(editId) {
 function renderComposeImgs() {
   const box = $('#cImgs');
   if (!box || !compose) return;
-  box.innerHTML = compose.imgs.map((src, i) => `<div class="thumb"><img src="${src}" alt=""><button class="x" data-rimg="${i}">×</button></div>`).join('');
-  $$('#cImgs .x').forEach(b => b.addEventListener('click', () => {
+  box.innerHTML = compose.imgs.map((src, i) =>
+    `<div class="thumb" data-cimg="${i}"><img src="${src}" alt=""><button class="x" data-rimg="${i}" aria-label="删除">×</button></div>`
+  ).join('');
+  const hint = $('#cImgHint');
+  if (hint) hint.style.display = compose.imgs.length ? '' : 'none';
+  $$('#cImgs .x').forEach(b => b.addEventListener('click', e => {
+    e.stopPropagation();
     compose.imgs.splice(+b.dataset.rimg, 1);
     renderComposeImgs();
   }));
+  $$('#cImgs .thumb').forEach(t => t.addEventListener('click', () => {
+    const i = +t.dataset.cimg;
+    const cur = compose && compose.imgs[i];
+    if (!cur) return;
+    openCrop(cur, url => {
+      if (!compose) return;
+      compose.imgs[i] = url;
+      renderComposeImgs();
+      toast('照片已裁剪');
+    });
+  }));
 }
 
+const MAX_IMGS = 12;
 async function addImages(files) {
   if (!compose) return;
-  const arr = Array.from(files).slice(0, 6);
+  const room = MAX_IMGS - compose.imgs.length;
+  if (room <= 0) { toast('最多 ' + MAX_IMGS + ' 张，先删一张再加'); return; }
+  const arr = Array.from(files).filter(f => /^image\//.test(f.type)).slice(0, room);
   for (const f of arr) {
-    if (!/^image\//.test(f.type)) continue;
     try {
       const data = await compressImage(f);
       compose.imgs.push(data);
       renderComposeImgs();
     } catch (e) { }
   }
+  if (Array.from(files).filter(f => /^image\//.test(f.type)).length > room) toast('已达上限 ' + MAX_IMGS + ' 张');
 }
 
 $('#fileCam').addEventListener('change', async e => { await addImages(e.target.files); e.target.value = ''; });
