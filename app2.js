@@ -850,37 +850,6 @@ function switchTab(tab) {
   vv.addEventListener('scroll', queue);
 })();
 
-/* ---------- 13.6 桌面快捷键 ---------- */
-document.addEventListener('keydown', e => {
-  if (window.innerWidth < 860) return;
-  const meta = e.metaKey || e.ctrlKey;
-  const typing = /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '');
-  if (meta && (e.key === 'n' || e.key === 'N')) {
-    e.preventDefault();
-    if (!sheetEl.classList.contains('on')) openCompose();
-    return;
-  }
-  if (meta && (e.key === 'k' || e.key === 'K')) {
-    e.preventDefault();
-    if (ui.tab !== 'home') switchTab('home');
-    setTimeout(() => { const q = $('#q'); if (q) { q.focus(); q.select(); } }, 50);
-    return;
-  }
-  if (!meta && e.key === '/' && !typing) {
-    e.preventDefault();
-    if (ui.tab !== 'home') switchTab('home');
-    const q = $('#q');
-    if (q) q.focus();
-  }
-});
-
-/* 快捷键提示按平台显示 */
-(function () {
-  const k = $('.kbd');
-  if (!k) return;
-  k.textContent = /Mac|iPhone|iPad|iPod/.test(navigator.platform || '') ? '⌘K' : 'Ctrl K';
-})();
-
 /* ---------- 14. 启动 ---------- */
 async function boot() {
   const saved = await loadLocal();

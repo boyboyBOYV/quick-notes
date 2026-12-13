@@ -625,8 +625,7 @@ function closeSheet() {
 }
 scrim.addEventListener('click', closeSheet);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeSheet(); closeViewer(); return; }
-  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && compose) { e.preventDefault(); saveCompose(); }
+  if (e.key === 'Escape') { closeSheet(); closeViewer(); }
 });
 
 /* 下拉关闭 */
