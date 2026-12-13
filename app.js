@@ -45,6 +45,129 @@ function shortDate(ts) {
   return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate() + ' ' + hhmm(ts);
 }
 
+/* ---------- 0.5 Markdown 渲染（先整段转义，再排版，防注入） ---------- */
+const MD_M = '\u0001';
+function mdInline(raw) {
+  let s = esc(raw);
+  const hold = [];
+  const keep = html => MD_M + (hold.push(html) - 1) + MD_M;
+  // 行内代码
+  s = s.replace(/`([^`\n]+)`/g, (m, t) => keep('<code>' + t + '</code>'));
+  // [文字](链接)
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (m, t, u) =>
+    keep('<a href="' + u.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener noreferrer">' + t + '</a>'));
+  // 裸链接
+  s = s.replace(/https?:\/\/[A-Za-z0-9\-._~:\/?#\[\]@!$&'()*+,;=%]+/g, u =>
+    keep('<a href="' + u.replace(/"/g, '&quot;') + '" target="_blank" rel="noopener noreferrer">' + u + '</a>'));
+  // 加粗 / 斜体 / 删除线
+  s = s.replace(/\*\*([^*\n]+?)\*\*/g, (m, t) => '<strong>' + t + '</strong>');
+  s = s.replace(/__([^_\n]+?)__/g, (m, t) => '<strong>' + t + '</strong>');
+  s = s.replace(/(^|[^*\w])\*([^*\n]+?)\*(?!\*)/g, (m, p, t) => p + '<em>' + t + '</em>');
+  s = s.replace(/~~([^~\n]+?)~~/g, (m, t) => '<del>' + t + '</del>');
+  return s.replace(new RegExp(MD_M + '(\\d+)' + MD_M, 'g'), (m, n) => hold[+n] || '');
+}
+
+function mdToHtml(src) {
+  const text = String(src == null ? '' : src).replace(/\r\n?/g, '\n').replace(/\u0001/g, '');
+  const lines = text.split('\n');
+  const out = [];
+  const isFence = l => /^\s{0,3}(```|~~~)/.test(l);
+  const isHead = l => /^\s{0,3}#{1,6}\s+/.test(l);
+  const isHr = l => /^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(l);
+  const isQuote = l => /^\s{0,3}>/.test(l);
+  const isUL = l => /^\s{0,3}[-+*]\s+/.test(l);
+  const isOL = l => /^\s{0,3}\d{1,3}[.)]\s+/.test(l);
+  const isTblSep = l => {
+    const t = String(l || '').trim();
+    return t.indexOf('|') >= 0 && /^\|?[\s:|-]+\|?$/.test(t) && /:?-{2,}/.test(t);
+  };
+  const isTable = i => lines[i].indexOf('|') >= 0 && i + 1 < lines.length && isTblSep(lines[i + 1]);
+  const startsBlock = i => isFence(lines[i]) || isHead(lines[i]) || isHr(lines[i]) ||
+    isQuote(lines[i]) || isUL(lines[i]) || isOL(lines[i]) || isTable(i);
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+
+    /* 代码块 */
+    if (isFence(line)) {
+      const mark = line.trim().slice(0, 3);
+      const buf = [];
+      i++;
+      while (i < lines.length && lines[i].trim().indexOf(mark) !== 0) { buf.push(lines[i]); i++; }
+      i++;
+      out.push('<pre>' + (buf.length ? '<code>' + esc(buf.join('\n')) + '</code>' : '') + '</pre>');
+      continue;
+    }
+
+    /* 标题 */
+    let m;
+    if ((m = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/))) {
+      const lv = Math.min(m[1].length, 4);
+      out.push('<h' + lv + '>' + mdInline(m[2].replace(/\s+#+\s*$/, '').trim()) + '</h' + lv + '>');
+      i++; continue;
+    }
+
+    /* 分割线 */
+    if (isHr(line)) { out.push('<hr>'); i++; continue; }
+
+    /* 表格 */
+    if (isTable(i)) {
+      const cut = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+      const head = cut(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].indexOf('|') >= 0) { rows.push(cut(lines[i])); i++; }
+      let t = '<div class="md-tbl"><table><thead><tr>' +
+        head.map(c => '<th>' + mdInline(c) + '</th>').join('') + '</tr></thead><tbody>';
+      rows.forEach(r => {
+        t += '<tr>' + head.map((_, k) => '<td>' + mdInline(r[k] || '') + '</td>').join('') + '</tr>';
+      });
+      out.push(t + '</tbody></table></div>');
+      continue;
+    }
+
+    /* 引用 */
+    if (isQuote(line)) {
+      const buf = [];
+      while (i < lines.length && isQuote(lines[i])) { buf.push(lines[i].replace(/^\s{0,3}>\s?/, '')); i++; }
+      out.push('<blockquote>' + mdToHtml(buf.join('\n')) + '</blockquote>');
+      continue;
+    }
+
+    /* 列表 */
+    if (isUL(line) || isOL(line)) {
+      const ordered = isOL(line);
+      const items = [];
+      while (i < lines.length) {
+        const l = lines[i];
+        const hit = ordered ? l.match(/^\s{0,3}\d{1,3}[.)]\s+(.*)$/) : l.match(/^\s{0,3}[-+*]\s+(.*)$/);
+        if (!hit) {
+          if (!l.trim()) break;
+          if (/^\s{2,}/.test(l) && items.length) { items[items.length - 1] += '<br>' + mdInline(l.trim()); i++; continue; }
+          break;
+        }
+        items.push(mdInline(hit[1]));
+        i++;
+      }
+      const tag = ordered ? 'ol' : 'ul';
+      out.push('<' + tag + '>' + items.map(x => '<li>' + x + '</li>').join('') + '</' + tag + '>');
+      continue;
+    }
+
+    /* 段落 */
+    const buf = [];
+    while (i < lines.length && lines[i].trim() && !(buf.length && startsBlock(i))) {
+      buf.push(mdInline(lines[i]));
+      i++;
+    }
+    if (!buf.length) { i++; continue; }
+    out.push('<p>' + buf.join('<br>') + '</p>');
+  }
+  return out.join('');
+}
+
 let toastTimer = null;
 function toast(msg, ms) {
   const t = $('#toast');
@@ -67,7 +190,7 @@ const DEFAULT_CATS = [
 let db = {
   notes: [],
   cats: DEFAULT_CATS.map(x => ({ ...x })),
-  meta: { code: '', auto: true, last: 0, catLast: '', sbUrl: '', sbKey: '' }
+  meta: { code: '', auto: true, on: true, last: 0, catLast: '', sbUrl: '', sbKey: '' }
 };
 
 let _idbPromise = null;
@@ -172,7 +295,7 @@ function noteHTML(n, i) {
           </button>
         </div>
       </div>
-      ${n.text ? `<div class="nt">${esc(n.text)}</div>` : ''}
+      ${n.text ? `<div class="nt md">${mdToHtml(n.text)}</div>` : ''}
       ${imgHTML}
     </article>
   </div>`;
@@ -270,6 +393,15 @@ function renderCats() {
 let syncState = 'idle';   // idle | busy | ok | err
 let rtState = 'off';      // off | connecting | live | down
 
+/* 云端默认项目：填好一次，其他设备只需要一串空间码 */
+const CLOUD_DEFAULT = {
+  url: 'https://aqvcjdhyowpycmmlxfqd.supabase.co',
+  key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFxdmNqZGh5b3dweWNtbWx4ZnFkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcwNjY3ODQsImV4cCI6MjExMjY0Mjc4NH0.9zUWEMPOw9S9vgIJQ8EA6duXrYGvAsWXfPUiOU6Cxzk',
+  space: 'qn7k2m9x4p8r3td'
+};
+function cloudUrl() { return db.meta.sbUrl || CLOUD_DEFAULT.url; }
+function cloudKey() { return db.meta.sbKey || CLOUD_DEFAULT.key; }
+
 const SUPABASE_SQL = `-- 快速笔记 · 云端表结构（在 Supabase 的 SQL Editor 里整体运行一次）
 create table if not exists public.qn_notes (
   id text primary key,
@@ -300,7 +432,7 @@ do $$ begin
   alter publication supabase_realtime add table public.qn_cats;
 exception when duplicate_object then null; end $$;`;
 
-function syncReady() { return !!(db.meta.sbUrl && db.meta.sbKey && db.meta.code); }
+function syncReady() { return !!(cloudUrl() && cloudKey() && db.meta.code && db.meta.on !== false); }
 
 function rtDotClass() {
   if (rtState === 'live') return 'ok';
@@ -339,15 +471,15 @@ const IC_CLOUD_UP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 const IC_CLOUD_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 17.5A4 4 0 0 1 6 9.6a5.6 5.6 0 0 1 10.8-1.3A4.2 4.2 0 0 1 18 17.5"/><path d="M9.4 12.8l1.9 1.9 3.4-3.6"/></svg>';
 
 function renderSync() {
-  const has = !!(db.meta.sbUrl && db.meta.sbKey);
+  const on = syncReady();
   const box = $('#syncBox');
-  box.innerHTML = has ? `
-    <div class="card">
+  box.innerHTML = on ? `
+    <div class="card sync-card">
       <div class="sync-top">
         <div class="sync-ic">${IC_CLOUD_OK}</div>
         <div class="sync-txt">
           <h3>云端已连接</h3>
-          <p>${esc(hostOf(db.meta.sbUrl))}</p>
+          <p>${esc(hostOf(cloudUrl()))}</p>
         </div>
         <span class="pill ${rtDotClass()}" id="rtPill">${rtLabel()}</span>
       </div>
@@ -356,30 +488,30 @@ function renderSync() {
         <code id="codeTxt">${esc(fmtCode(db.meta.code))}</code>
         <button class="copy" id="btnCopy">复制</button>
       </div>
-      <p class="sync-note">另一台设备打开同一网址，进「同步 → 连接设置」，把同一串空间码粘进去，两端的笔记就会合并。</p>
+      <p class="sync-note">另一台设备打开同一网址，进「同步」把这串空间码填进去就行——云端地址已经内置，不用再填 Project URL 和 key。</p>
       <button class="big primary" id="btnSync">立即同步</button>
       <div class="row2">
-        <button class="big ghost" id="btnSetup">连接设置</button>
+        <button class="big ghost" id="btnSetup">换空间码</button>
         <button class="big ghost" id="btnLeave" style="color:var(--red)">断开</button>
       </div>
       <div class="status"><i class="sd2 ${rtDotClass()}"></i><span id="syncStatusTxt">${esc(syncText())}</span></div>
     </div>` : `
-    <div class="card">
+    <div class="card sync-card">
       <div class="sync-top">
         <div class="sync-ic">${IC_CLOUD_UP}</div>
         <div class="sync-txt">
-          <h3>连接云端</h3>
-          <p>数据永久保存 · 手机电脑实时互通</p>
+          <h3>填个空间码就能连</h3>
+          <p>云端已内置 · 手机电脑实时互通</p>
         </div>
       </div>
-      <ol class="steps">
-        <li><b>开项目</b>：supabase.com 用 GitHub 登录，新建项目，区域选 Singapore</li>
-        <li><b>建表</b>：左侧 SQL Editor，粘贴下面这段 SQL，点 Run</li>
-        <li><b>拿钥匙</b>：Project Settings → API，复制 Project URL 和 anon public key</li>
-        <li><b>填进来</b>：点下面按钮粘贴；空间码留空会自动生成</li>
-      </ol>
-      <button class="big ghost" id="btnSql">复制建表 SQL</button>
-      <button class="big primary" id="btnSetup">填写连接信息</button>
+      <p class="field-label">空间码</p>
+      <div class="join-row">
+        <input class="input code" id="fJoin" placeholder="${CLOUD_DEFAULT.space}" value="${esc(db.meta.code || CLOUD_DEFAULT.space)}" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <button class="big primary join-btn" id="btnJoin">连接</button>
+      </div>
+      <p class="sync-note">同一串空间码 = 同一份笔记，两台设备都填这串就会自动合并。<br>想要一份独立的空间，点下面「新建」。</p>
+      <button class="big ghost" id="btnNewSpace">新建一个空间码</button>
+      <button class="big ghost" id="btnSetup" style="margin-top:10px">高级设置（用自己的 Supabase）</button>
     </div>`;
 
   const extra = $('#syncExtra');
@@ -404,7 +536,21 @@ function renderSync() {
     <p class="foot">笔记先写进本机数据库，联网后自动推到云端；<br>两台设备按修改时间合并，不会互相覆盖。</p>`;
 
   bindSyncEvents();
+  updateRail();
 }
+
+function updateRail() {
+  const t = $('#railTxt'), d = $('#railDot');
+  if (!t) return;
+  if (!syncReady()) {
+    t.textContent = '未连云端';
+    if (d) d.className = 'rf-dot';
+    return;
+  }
+  t.textContent = syncState === 'busy' ? '同步中…' : rtState === 'live' ? '云端实时同步' : rtLabel();
+  if (d) d.className = 'rf-dot ' + rtDotClass();
+}
+
 
 function updateSyncStatus() {
   const el = $('#syncStatusTxt');
@@ -413,6 +559,7 @@ function updateSyncStatus() {
   if (dot) dot.className = 'sd2 ' + rtDotClass();
   const pill = $('#rtPill');
   if (pill) { pill.className = 'pill ' + rtDotClass(); pill.textContent = rtLabel(); }
+  updateRail();
 }
 
 /* 勾选完成 / 取消完成 */
@@ -800,8 +947,12 @@ function openCompose(editId) {
         <button class="sh-btn strong" id="cSave">保存</button>
       </div>
       <div class="sh-body" style="display:flex;flex-direction:column">
-        <p class="c-time">${(editing ? '记录于 ' + fullStamp(editing.c) : '记录于 ' + fullStamp(compose.startedAt))}</p>
-        <textarea class="ta" id="cText" placeholder="记下这个知识点…" spellcheck="false">${editing ? esc(editing.text) : ''}</textarea>
+        <div class="c-time-row">
+          <p class="c-time">${(editing ? '记录于 ' + fullStamp(editing.c) : '记录于 ' + fullStamp(compose.startedAt))}</p>
+          <button class="c-pv" id="cPrevBtn">预览</button>
+        </div>
+        <textarea class="ta" id="cText" placeholder="记下这个知识点…（支持 Markdown，表格也能直接粘）" spellcheck="false">${editing ? esc(editing.text) : ''}</textarea>
+        <div class="c-prev md" id="cPrev" style="display:none"></div>
         <div class="c-imgs" id="cImgs"></div>
         <p class="c-img-tip" id="cImgHint" style="display:none">点照片可框选裁剪 · 最多 12 张</p>
         <div class="c-tools">
@@ -821,7 +972,11 @@ function openCompose(editId) {
   });
 
   const ta = $('#cText');
-  const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, window.innerHeight * 0.38) + 'px'; };
+  const grow = () => {
+    ta.style.height = 'auto';
+    const cap = window.innerWidth >= 900 ? Math.min(330, Math.round(window.innerHeight * 0.5)) : window.innerHeight * 0.38;
+    ta.style.height = Math.min(ta.scrollHeight, cap) + 'px';
+  };
   ta.addEventListener('input', grow);
   ta.addEventListener('paste', e => {
     const items = e.clipboardData && e.clipboardData.items;
@@ -844,6 +999,29 @@ function openCompose(editId) {
   $('#cSave').addEventListener('click', saveCompose);
   $('#cCam').addEventListener('click', () => $('#fileCam').click());
   $('#cLib').addEventListener('click', () => $('#fileLib').click());
+
+  // 编辑 / 预览切换：粘 AI 回复的表格时先看一眼渲染效果
+  const pvBtn = $('#cPrevBtn');
+  const pvBox = $('#cPrev');
+  const fillPrev = () => {
+    pvBox.innerHTML = ta.value.trim()
+      ? mdToHtml(ta.value)
+      : '<p class="c-prev-empty">还没有内容，先粘贴一段试试</p>';
+  };
+  pvBtn.addEventListener('click', () => {
+    const on = pvBtn.classList.toggle('on');
+    pvBtn.textContent = on ? '编辑' : '预览';
+    if (on) {
+      fillPrev();
+      pvBox.style.display = '';
+      ta.style.display = 'none';
+    } else {
+      pvBox.style.display = 'none';
+      ta.style.display = '';
+      grow();
+      if (window.innerWidth >= 900) ta.focus();
+    }
+  });
 
   // 点分类不抢走输入框焦点（避免手机键盘收起）
   $('#cCats').addEventListener('pointerdown', e => { if (e.target.closest('.chip')) e.preventDefault(); });

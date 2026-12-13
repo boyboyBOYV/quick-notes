@@ -24,11 +24,16 @@
   <div id="views">
     <!-- ===== 视图：笔记 ===== -->
     <section class="view on" id="view-home">
-      <h1 class="lt">快速笔记</h1>
-      <p class="sub" id="hSub"></p>
-      <div class="search">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
-        <input id="q" type="search" placeholder="搜索笔记" autocomplete="off" enterkeyhint="search">
+      <div class="vhead">
+        <div class="vtitle">
+          <h1 class="lt">快速笔记</h1>
+          <p class="sub" id="hSub"></p>
+        </div>
+        <div class="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/></svg>
+          <input id="q" type="search" placeholder="搜索笔记" autocomplete="off" enterkeyhint="search">
+          <kbd class="kbd">⌘K</kbd>
+        </div>
       </div>
       <div class="chips" id="hChips"></div>
       <div id="list"></div>
@@ -56,18 +61,28 @@
   </button>
 
   <nav class="tabbar">
-    <button class="tab on" data-tab="home">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.2" width="16" height="17.6" rx="4.2"/><path d="M8.2 8.4h7.6M8.2 12h7.6M8.2 15.6h4.6"/></svg>
-      <span>笔记</span>
-    </button>
-    <button class="tab" data-tab="cats">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3.4" y="3.4" width="7.2" height="7.2" rx="2.4"/><rect x="13.4" y="3.4" width="7.2" height="7.2" rx="2.4"/><rect x="3.4" y="13.4" width="7.2" height="7.2" rx="2.4"/><rect x="13.4" y="13.4" width="7.2" height="7.2" rx="2.4"/></svg>
-      <span>分类</span>
-    </button>
-    <button class="tab" data-tab="sync">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.2A8 8 0 0 0 6.3 5.6L4 7.8"/><path d="M4 4.2v3.6h3.6"/><path d="M4 12.8a8 8 0 0 0 13.7 5.6L20 16.2"/><path d="M20 19.8v-3.6h-3.6"/></svg>
-      <span>同步</span>
-    </button>
+    <div class="rail-brand">
+      <div class="rb-ic"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%230A84FF'/%3E%3Cpath d='M19 22h26M19 32h26M19 42h17' stroke='white' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E" alt=""></div>
+      <div class="rb-tx"><b>快速笔记</b><span>存云端 · 彼此互通</span></div>
+    </div>
+    <div class="rail-menu">
+      <button class="tab on" data-tab="home">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.2" width="16" height="17.6" rx="4.2"/><path d="M8.2 8.4h7.6M8.2 12h7.6M8.2 15.6h4.6"/></svg>
+        <span>笔记</span>
+      </button>
+      <button class="tab" data-tab="cats">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3.4" y="3.4" width="7.2" height="7.2" rx="2.4"/><rect x="13.4" y="3.4" width="7.2" height="7.2" rx="2.4"/><rect x="3.4" y="13.4" width="7.2" height="7.2" rx="2.4"/><rect x="13.4" y="13.4" width="7.2" height="7.2" rx="2.4"/></svg>
+        <span>分类</span>
+      </button>
+      <button class="tab" data-tab="sync">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.2A8 8 0 0 0 6.3 5.6L4 7.8"/><path d="M4 4.2v3.6h3.6"/><path d="M4 12.8a8 8 0 0 0 13.7 5.6L20 16.2"/><path d="M20 19.8v-3.6h-3.6"/></svg>
+        <span>同步</span>
+      </button>
+    </div>
+    <div class="rail-foot">
+      <i class="rf-dot" id="railDot"></i>
+      <span id="railTxt">未连云端</span>
+    </div>
   </nav>
 
   <div class="scrim" id="scrim"></div>
