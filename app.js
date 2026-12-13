@@ -799,7 +799,12 @@ viewerEl.addEventListener('wheel', e => {
   const vr = viewerEl.getBoundingClientRect();
   vZoomTo(V.s * Math.exp(-e.deltaY * 0.0022), e.clientX - vr.left, e.clientY - vr.top, false);
 }, { passive: false });
-window.addEventListener('resize', () => { if (viewerEl.classList.contains('on')) { vBox(); vClamp(); vRender(false); } });
+let _mcT = 0;
+window.addEventListener('resize', () => {
+  if (viewerEl.classList.contains('on')) { vBox(); vClamp(); vRender(false); }
+  clearTimeout(_mcT);
+  _mcT = setTimeout(() => markClamps(document.querySelector('#list')), 160);
+});
 
 /* ---------- 6.5 框选裁剪 ---------- */
 let cropUI = null;
