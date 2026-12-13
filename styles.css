@@ -805,6 +805,8 @@ input,textarea{font-family:inherit;}
   #list{column-count:1;column-gap:16px;max-width:900px;}
   #list>.row,#list>.group-h,#list>.empty{break-inside:avoid;}
   #list>.group-h,#list>.done-h,#list>.empty{column-span:all;}
+  /* 桌面上卡片自带时间，不再用「今天/昨天」大标题切开版式 */
+  #list>.group-h:not(.done-h){display:none;}
   .group-h{margin:22px 0 12px;font-size:12.5px;}
   #list>.done-h{padding:16px 2px 10px;}
   .done-h .cv{margin-left:8px;}
