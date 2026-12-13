@@ -1,13 +1,13 @@
 /* 快速笔记 · Service Worker
-   页面用 network-first（保证每次打开都是最新版），
-   静态资源用 cache-first + 后台更新，断网时也能打开。 */
-const VER = 'qn-v5';
+   页面和 css/js 一律 network-first：改版后一刷新就是新版；
+   图片等静态资源 cache-first + 后台更新；断网时全部回落到缓存。 */
+const VER = 'qn-v6';
 const CORE = [
   './',
   './index.html',
-  './styles.css',
-  './app.js',
-  './app2.js',
+  './styles.css?v=20261214b',
+  './app.js?v=20261214b',
+  './app2.js?v=20261214b',
   './manifest.json',
   './apple-touch-icon.png',
   './icon-192.png',
@@ -16,7 +16,7 @@ const CORE = [
 
 self.addEventListener('install', e => {
   e.waitUntil(
-    caches.open(VER).then(c => Promise.allSettled(CORE.map(u => c.add(u)))).then(() => self.skipWaiting())
+    caches.open(VER).then(c => c.addAll(CORE)).then(() => self.skipWaiting())
   );
 });
 
@@ -43,6 +43,24 @@ self.addEventListener('fetch', e => {
           return r;
         })
         .catch(() => caches.match('./index.html').then(r => r || caches.match('./')))
+    );
+    return;
+  }
+
+  /* 代码类资源走「网络优先」，保证改版后一刷新就是新版；断网时回落到缓存。
+     图片等大文件仍用「缓存优先 + 后台更新」。 */
+  const isCode = /\.(css|js)$/.test(url.pathname);
+  if (isCode) {
+    e.respondWith(
+      fetch(req)
+        .then(r => {
+          if (r && r.ok) {
+            const copy = r.clone();
+            caches.open(VER).then(c => c.put(req, copy));
+          }
+          return r;
+        })
+        .catch(() => caches.match(req))
     );
     return;
   }
