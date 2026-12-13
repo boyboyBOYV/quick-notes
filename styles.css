@@ -215,6 +215,16 @@ input,textarea{font-family:inherit;}
 .nt.md h1,.nt.md h2,.nt.md h3,.nt.md h4{margin:.1em 0 .2em;font-size:1.02em;}
 .nt.md ul,.nt.md ol{margin:.1em 0 .3em;}
 .nt.md .md-tbl{margin:.2em 0;}
+/* 带表格的卡片：内容完整展示（桌面），手机上多留几行并加渐隐 */
+/* 带表格的卡片：手机上多留几行，桌面（下方 @media）则完整展示 */
+.nt.md.md-t{max-height:14em;}
+.note.hasimg .nt.md.md-t{max-height:14em;}
+/* 被截断时底部渐隐，避免硬边 */
+.nt.clamp{position:relative;}
+.nt.clamp::after{
+  content:'';position:absolute;left:0;right:0;bottom:0;height:2.1em;pointer-events:none;
+  background:linear-gradient(to bottom,rgba(255,255,255,0),var(--card) 82%);
+}
 .ni{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px;}
 .ni img{
   width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:10px;
@@ -780,6 +790,8 @@ input,textarea{font-family:inherit;}
   #views{left:252px;top:0;padding-top:0;}
   .view{padding:0 44px 150px;max-width:1240px;margin:0 auto;}
   #view-cats,#view-sync{padding-top:36px;}
+  /* 分类页在桌面拉满内容宽度，跟首页对齐 */
+  #view-cats .card.list{max-width:none;}
   .viewer{left:252px;}
   .toast{top:22px;}
 
@@ -818,6 +830,7 @@ input,textarea{font-family:inherit;}
   .ck.on:hover{background:var(--green);}
   .nt{max-height:8.4em;}
   .note.hasimg .nt{max-height:3.4em;}
+  .nt.md.md-t,.note.hasimg .nt.md.md-t{max-height:none;}
 
   .fab{right:38px;bottom:34px;width:58px;height:58px;}
   .fab:hover{transform:translateY(-2px) scale(1.02);}
@@ -849,7 +862,10 @@ input,textarea{font-family:inherit;}
   .sd{padding:4px 22px 20px;}
   .sd-text{font-size:16.5px;}
 
-  #view-cats .card,#view-sync .card{max-width:760px;}
+  #view-sync .card{max-width:760px;}
+  /* 空状态在宽屏下别被压成一条窄列 */
+  #list .empty{padding:88px 24px 40px;}
+  #list .empty p{max-width:520px;}
 }
 @media (min-width:1200px){
   #list{column-count:2;max-width:none;}

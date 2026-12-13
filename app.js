@@ -115,14 +115,20 @@ function mdToHtml(src) {
     /* 表格 */
     if (isTable(i)) {
       const cut = l => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
+      const seps = cut(lines[i + 1]);
+      const al = seps.map(c => {
+        const l = c.charAt(0) === ':', r = c.charAt(c.length - 1) === ':';
+        return l && r ? 'center' : (r ? 'right' : (l ? 'left' : ''));
+      });
+      const sty = k => al[k] ? ' style="text-align:' + al[k] + '"' : '';
       const head = cut(line);
       i += 2;
       const rows = [];
       while (i < lines.length && lines[i].trim() && lines[i].indexOf('|') >= 0) { rows.push(cut(lines[i])); i++; }
       let t = '<div class="md-tbl"><table><thead><tr>' +
-        head.map(c => '<th>' + mdInline(c) + '</th>').join('') + '</tr></thead><tbody>';
+        head.map((c, k) => '<th' + sty(k) + '>' + mdInline(c) + '</th>').join('') + '</tr></thead><tbody>';
       rows.forEach(r => {
-        t += '<tr>' + head.map((_, k) => '<td>' + mdInline(r[k] || '') + '</td>').join('') + '</tr>';
+        t += '<tr>' + head.map((_, k) => '<td' + sty(k) + '>' + mdInline(r[k] || '') + '</td>').join('') + '</tr>';
       });
       out.push(t + '</tbody></table></div>');
       continue;
@@ -270,6 +276,17 @@ function chipHTML(id, name, color, on) {
   return `<button class="chip${on ? ' on' : ''}" data-chip="${id}">${dot}<span>${esc(name)}</span><span class="n">${n}</span></button>`;
 }
 
+/* 文本里带 Markdown 表格（含分隔行）的卡片，预览时完整展示，不做高度截断 */
+const TBL_RE = /^\s*\|?[\s:|-]*:?-{2,}[\s:|-]*\|?\s*$/m;
+
+/* 被截断的卡片加一层底部渐隐，避免文字被硬边切掉 */
+function markClamps(root) {
+  (root || document).querySelectorAll('#list .nt').forEach(el => {
+    el.classList.remove('clamp');
+    if (el.scrollHeight - el.clientHeight > 4) el.classList.add('clamp');
+  });
+}
+
 function noteHTML(n, i) {
   const cat = catOf(n.catId);
   const imgs = (n.imgs || []).slice(0, 3);
@@ -295,7 +312,7 @@ function noteHTML(n, i) {
           </button>
         </div>
       </div>
-      ${n.text ? `<div class="nt md">${mdToHtml(n.text)}</div>` : ''}
+      ${n.text ? `<div class="nt md${TBL_RE.test(n.text) ? ' md-t' : ''}">${mdToHtml(n.text)}</div>` : ''}
       ${imgHTML}
     </article>
   </div>`;
@@ -367,6 +384,7 @@ function renderHome() {
       if (ui.showDone) done.forEach(n => { html += noteHTML(n, idx++); });
     }
     box.innerHTML = html;
+    markClamps(box);
   }
   animateNext = false;
 }
