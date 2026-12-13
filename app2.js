@@ -852,7 +852,7 @@ function switchTab(tab) {
 
 /* ---------- 13.6 桌面快捷键 ---------- */
 document.addEventListener('keydown', e => {
-  if (window.innerWidth < 900) return;
+  if (window.innerWidth < 860) return;
   const meta = e.metaKey || e.ctrlKey;
   const typing = /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '');
   if (meta && (e.key === 'n' || e.key === 'N')) {

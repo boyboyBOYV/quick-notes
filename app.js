@@ -974,7 +974,7 @@ function openCompose(editId) {
   const ta = $('#cText');
   const grow = () => {
     ta.style.height = 'auto';
-    const cap = window.innerWidth >= 900 ? Math.min(330, Math.round(window.innerHeight * 0.5)) : window.innerHeight * 0.38;
+    const cap = window.innerWidth >= 860 ? Math.min(330, Math.round(window.innerHeight * 0.5)) : window.innerHeight * 0.38;
     ta.style.height = Math.min(ta.scrollHeight, cap) + 'px';
   };
   ta.addEventListener('input', grow);
@@ -1019,7 +1019,7 @@ function openCompose(editId) {
       pvBox.style.display = 'none';
       ta.style.display = '';
       grow();
-      if (window.innerWidth >= 900) ta.focus();
+      if (window.innerWidth >= 860) ta.focus();
     }
   });
 

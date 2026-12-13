@@ -734,7 +734,7 @@ input,textarea{font-family:inherit;}
 .c-prev-empty{color:var(--text3);font-size:14.5px;margin:0;}
 
 /* ===== 桌面端：真·桌面布局 ===== */
-@media (min-width:900px){
+@media (min-width:860px){
   body{display:block;background:var(--bg);}
   body.kb #app{border-radius:0;}
   #app{
@@ -788,10 +788,11 @@ input,textarea{font-family:inherit;}
     display:flex;align-items:flex-end;justify-content:space-between;gap:24px;
     padding-top:36px;margin-bottom:18px;
   }
+  .vtitle{flex:1 1 auto;min-width:0;}
   .lt{font-size:30px;margin:0 0 6px;padding:0;}
   .sub{margin:0;padding:0;font-size:13.5px;}
   .search{
-    width:320px;height:38px;margin:0;flex:0 0 auto;
+    width:320px;height:38px;margin:0;flex:0 1 320px;min-width:190px;
     background:var(--card);box-shadow:0 0 0 .5px var(--sep);
   }
   .search:focus-within{box-shadow:0 0 0 2px var(--blue);}
@@ -801,7 +802,7 @@ input,textarea{font-family:inherit;}
   .chip.on:hover{box-shadow:none;}
 
   /* 卡片排成多列 */
-  #list{column-count:2;column-gap:16px;}
+  #list{column-count:1;column-gap:16px;max-width:900px;}
   #list>.row,#list>.group-h,#list>.empty{break-inside:avoid;}
   #list>.group-h,#list>.done-h,#list>.empty{column-span:all;}
   .group-h{margin:22px 0 12px;font-size:12.5px;}
@@ -848,7 +849,10 @@ input,textarea{font-family:inherit;}
 
   #view-cats .card,#view-sync .card{max-width:760px;}
 }
-@media (min-width:1440px){
+@media (min-width:1200px){
+  #list{column-count:2;max-width:none;}
+}
+@media (min-width:1520px){
   #list{column-count:3;}
   .view{padding:0 56px 150px;}
 }
