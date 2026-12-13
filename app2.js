@@ -18,7 +18,7 @@ function openDetail(id) {
             <span class="tm">${fullStamp(n.c)}</span>
           </div>
           ${n.done ? `<div class="sd-edited ok">已完成 · ${fullStamp(n.cd || n.u || n.c)}</div>` : ((n.u && n.c && n.u > n.c) ? `<div class="sd-edited">更新于 ${fullStamp(n.u)}</div>` : '')}
-          ${n.text ? `<div class="sd-text">${esc(n.text)}</div>` : ''}
+          ${n.text ? `<div class="sd-text md">${mdToHtml(n.text)}</div>` : ''}
           ${(n.imgs && n.imgs.length) ? `<div class="sd-imgs">${n.imgs.map((s, i) => `<img src="${s}" alt="" data-view="${i}">`).join('')}</div>` : ''}
           <div class="sd-acts">
             <button class="act${n.done ? '' : ' go'}" id="dDone">${n.done ? '取消完成' : '标记完成'}</button>
@@ -228,7 +228,7 @@ async function probe() {
 }
 
 async function connectCloud(silent) {
-  if (!db.meta.sbUrl || !db.meta.sbKey) return false;
+  if (!db.meta.code) return false;
   syncState = 'busy'; rtState = 'connecting'; updateSyncStatus();
   const ok = await ensureSDK();
   if (!ok) {
@@ -237,7 +237,7 @@ async function connectCloud(silent) {
     return false;
   }
   try {
-    sb = window.supabase.createClient(db.meta.sbUrl, db.meta.sbKey, {
+    sb = window.supabase.createClient(cloudUrl(), cloudKey(), {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
     });
   } catch (e) {
@@ -245,7 +245,6 @@ async function connectCloud(silent) {
     if (!silent) toast('连接信息格式不对');
     return false;
   }
-  if (!db.meta.code) { db.meta.code = newSpace(); await doPersist(); }
 
   try { await probe(); }
   catch (e) {
@@ -284,7 +283,7 @@ function subscribeRealtime() {
 function scheduleRetry() {
   clearTimeout(retryTimer);
   retryTimer = setTimeout(() => {
-    if (!db.meta.sbUrl || !db.meta.sbKey) return;
+    if (!syncReady()) return;
     if (!navigator.onLine) { scheduleRetry(); return; }
     connectCloud(true);
   }, retryDelay);
@@ -319,7 +318,7 @@ function onRemote(kind, row) {
 
 /* ---- 同步流程 ---- */
 function scheduleSync() {
-  if (!db.meta.sbUrl || !db.meta.sbKey || !db.meta.code) return;
+  if (!syncReady()) return;
   if (!db.meta.auto) return;
   clearTimeout(syncTimer);
   syncTimer = setTimeout(() => syncNow(true), 700);
@@ -369,7 +368,7 @@ async function pullNewer(table, space, remoteMap, kind) {
 }
 
 async function syncNow(silent) {
-  if (!db.meta.sbUrl || !db.meta.sbKey) { if (!silent) toast('先填写云端连接信息'); return; }
+  if (!syncReady()) { if (!silent) toast('先在同步页填一个空间码'); return; }
   if (!sb) { const ok = await connectCloud(silent); if (!ok) return; }
   if (!db.meta.code) { if (!silent) toast('缺少空间码'); return; }
   if (syncing) { syncAgain = true; return; }
@@ -404,14 +403,47 @@ async function syncNow(silent) {
 }
 
 /* ---- 同步页交互 ---- */
+function normCode(v) { return String(v == null ? '' : v).trim().toLowerCase().replace(/[\s\-_]/g, ''); }
+
+async function joinWithCode() {
+  const el = $('#fJoin');
+  if (!el) return;
+  const code = normCode(el.value);
+  if (!/^[a-z0-9]{4,32}$/.test(code)) { toast('空间码是 4–32 位字母或数字'); return; }
+  db.meta.code = code;
+  db.meta.on = true;
+  await doPersist();
+  const btn = $('#btnJoin');
+  if (btn) { btn.textContent = '连接中…'; btn.style.opacity = '.7'; }
+  const ok = await connectCloud(false);
+  if (ok) { renderSync(); toast('云端已连接'); }
+  else {
+    const b = $('#btnJoin');
+    if (b) { b.textContent = '连接'; b.style.opacity = ''; }
+    updateSyncStatus();
+  }
+}
+
 function bindSyncEvents() {
   const q = id => document.getElementById(id);
 
-  if (q('btnSql')) q('btnSql').addEventListener('click', () => copyText(SUPABASE_SQL, '建表 SQL 已复制'));
-  if (q('btnSetup')) q('btnSetup').addEventListener('click', openConnectSheet);
   if (q('btnCopy')) q('btnCopy').addEventListener('click', () => copyText(db.meta.code, '空间码已复制'));
   if (q('btnSync')) q('btnSync').addEventListener('click', () => syncNow(false));
   if (q('btnLeave')) q('btnLeave').addEventListener('click', confirmLeave);
+  if (q('btnSetup')) q('btnSetup').addEventListener('click', openConnectSheet);
+  if (q('btnJoin')) q('btnJoin').addEventListener('click', joinWithCode);
+  if (q('fJoin')) q('fJoin').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); joinWithCode(); } });
+  if (q('btnNewSpace')) q('btnNewSpace').addEventListener('click', async () => {
+    db.meta.code = newSpace();
+    db.meta.on = true;
+    await doPersist();
+    renderSync();
+    const f = $('#fJoin');
+    if (f) f.value = db.meta.code;
+    await connectCloud(false);
+    renderSync();
+    toast('新空间已建好，把这串码填到另一台设备');
+  });
 
   const sw = q('swAuto');
   if (sw) sw.addEventListener('change', () => {
@@ -453,34 +485,39 @@ function openConnectSheet() {
     html: `
       <div class="sh-head">
         <button class="sh-btn" id="sbCancel">取消</button>
-        <div class="sh-title">云端连接</div>
+        <div class="sh-title">空间码</div>
         <button class="sh-btn" style="visibility:hidden">取消</button>
       </div>
       <div class="sh-body sheet-pad">
-        <p class="sheet-desc">在 Supabase 项目里 Project Settings → API 能找到这两个值。第二台设备连同一个项目、同一个空间码。</p>
-        <p class="field-label">Project URL</p>
-        <input class="input" id="fUrl" placeholder="https://xxxx.supabase.co" value="${esc(db.meta.sbUrl || '')}" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url">
-        <p class="field-label">anon public key</p>
-        <textarea class="input key" id="fKey" rows="3" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6…" autocapitalize="off" autocorrect="off" spellcheck="false">${esc(db.meta.sbKey || '')}</textarea>
-        <p class="field-label">空间码（第二台设备填，留空自动生成）</p>
-        <input class="input code" id="fCode" placeholder="留空就行" value="${esc(db.meta.code || '')}" autocapitalize="off" autocorrect="off" spellcheck="false">
-        <button class="big primary" id="fOk" style="margin-top:20px">连接</button>
-        <button class="big ghost" id="fSql" style="margin-top:10px">复制建表 SQL</button>
+        <p class="sheet-desc">两台设备填同一串空间码，看到的就是同一份笔记。云端地址和 key 已经内置好了，不用再填。</p>
+        <p class="field-label">空间码</p>
+        <input class="input code" id="fCode" placeholder="${CLOUD_DEFAULT.space}" value="${esc(db.meta.code || '')}" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <button class="big primary" id="fOk" style="margin-top:16px">连接</button>
+        <details class="adv">
+          <summary>高级设置 · 换用自己的 Supabase 项目</summary>
+          <p class="field-label">Project URL</p>
+          <input class="input" id="fUrl" placeholder="https://xxxx.supabase.co" value="${esc(db.meta.sbUrl || '')}" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url">
+          <p class="field-label">anon public key</p>
+          <textarea class="input key" id="fKey" rows="3" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6…" autocapitalize="off" autocorrect="off" spellcheck="false">${esc(db.meta.sbKey || '')}</textarea>
+          <button class="linkbtn" id="fSql">复制建表 SQL</button>
+        </details>
       </div>`
   });
 
   $('#sbCancel').addEventListener('click', closeSheet);
   $('#fSql').addEventListener('click', () => copyText(SUPABASE_SQL, '建表 SQL 已复制'));
   $('#fOk').addEventListener('click', async () => {
-    const url = ($('#fUrl').value || '').trim().replace(/\/+$/, '');
-    const key = ($('#fKey').value || '').trim();
-    const code = ($('#fCode').value || '').trim().toLowerCase().replace(/[\s\-]/g, '');
-    if (!/^https:\/\/[a-z0-9-]+\.supabase\.(co|in)$/i.test(url)) { toast('Project URL 应该形如 https://xxx.supabase.co'); return; }
-    if (key.length < 30) { toast('anon key 看起来不完整'); return; }
-    if (code && !/^[a-z0-9]{4,32}$/.test(code)) { toast('空间码格式不对'); return; }
+    const code = normCode($('#fCode').value);
+    const url = ($('#fUrl') ? $('#fUrl').value : '').trim().replace(/\/+$/, '');
+    const key = ($('#fKey') ? $('#fKey').value : '').trim();
+    if (!/^[a-z0-9]{4,32}$/.test(code)) { toast('空间码是 4–32 位字母或数字（可从另一台设备的同步页复制）'); return; }
+    if (url && !/^https:\/\/[a-z0-9-]+\.supabase\.(co|in)$/i.test(url)) { toast('Project URL 应该形如 https://xxx.supabase.co'); return; }
+    if (url && key.length < 30) { toast('anon key 看起来不完整'); return; }
 
-    const prev = { url: db.meta.sbUrl, key: db.meta.sbKey, code: db.meta.code };
-    db.meta.sbUrl = url; db.meta.sbKey = key; db.meta.code = code || newSpace();
+    const prev = { url: db.meta.sbUrl, key: db.meta.sbKey, code: db.meta.code, on: db.meta.on };
+    db.meta.code = code;
+    db.meta.sbUrl = url; db.meta.sbKey = url ? key : '';
+    db.meta.on = true;
     await doPersist();
 
     const btn = $('#fOk');
@@ -494,6 +531,7 @@ function openConnectSheet() {
       db.meta.sbUrl = prev.url || '';
       db.meta.sbKey = prev.key || '';
       db.meta.code = prev.code || '';
+      db.meta.on = prev.on !== false;
       await doPersist();
       btn.textContent = '连接'; btn.style.opacity = '';
       updateSyncStatus();
@@ -507,20 +545,21 @@ function confirmLeave() {
     html: `
       <div class="sh-head"><button class="sh-btn" id="lvCancel">取消</button><div class="sh-title">断开云端</div><button class="sh-btn" style="visibility:hidden">取消</button></div>
       <div class="sh-body sheet-pad">
-        <p class="sheet-desc">断开只是这台设备不再连云端，笔记仍在本机，云端的数据也不会被删除。重新填一次连接信息就能接回来。</p>
+        <p class="sheet-desc">断开只是这台设备不再连云端，笔记仍在本机，云端的数据也不会被删除。空间码还留着，随时连回来。</p>
         <button class="big danger" id="lvOk">断开连接</button>
       </div>`
   });
   $('#lvCancel').addEventListener('click', closeSheet);
   $('#lvOk').addEventListener('click', async () => {
-    if (sbCh) { try { sb.removeChannel(sbCh); } catch (e) { } sbCh = null; }
-    sb = null;
-    db.meta.sbUrl = ''; db.meta.sbKey = ''; db.meta.code = '';
+    db.meta.on = false;
     db.meta.last = 0;
     rtState = 'off'; syncState = 'idle';
+    if (sbCh) { try { sb.removeChannel(sbCh); } catch (e) { } sbCh = null; }
+    sb = null;
     await doPersist();
     closeSheet();
     renderSync();
+    updateRail();
     toast('已断开，笔记还在本机');
   });
 }
@@ -565,7 +604,7 @@ $('#fileImport').addEventListener('change', async e => {
     await doPersist();
     renderHome(); renderCats();
     toast('已导入并合并 ' + (doc.notes || []).length + ' 条');
-    if (db.meta.sbUrl) syncNow(true);
+    if (syncReady()) syncNow(true);
   } catch (err) {
     toast('文件格式不对');
   }
@@ -811,30 +850,66 @@ function switchTab(tab) {
   vv.addEventListener('scroll', queue);
 })();
 
+/* ---------- 13.6 桌面快捷键 ---------- */
+document.addEventListener('keydown', e => {
+  if (window.innerWidth < 900) return;
+  const meta = e.metaKey || e.ctrlKey;
+  const typing = /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '');
+  if (meta && (e.key === 'n' || e.key === 'N')) {
+    e.preventDefault();
+    if (!sheetEl.classList.contains('on')) openCompose();
+    return;
+  }
+  if (meta && (e.key === 'k' || e.key === 'K')) {
+    e.preventDefault();
+    if (ui.tab !== 'home') switchTab('home');
+    setTimeout(() => { const q = $('#q'); if (q) { q.focus(); q.select(); } }, 50);
+    return;
+  }
+  if (!meta && e.key === '/' && !typing) {
+    e.preventDefault();
+    if (ui.tab !== 'home') switchTab('home');
+    const q = $('#q');
+    if (q) q.focus();
+  }
+});
+
+/* 快捷键提示按平台显示 */
+(function () {
+  const k = $('.kbd');
+  if (!k) return;
+  k.textContent = /Mac|iPhone|iPad|iPod/.test(navigator.platform || '') ? '⌘K' : 'Ctrl K';
+})();
+
 /* ---------- 14. 启动 ---------- */
 async function boot() {
   const saved = await loadLocal();
   if (saved) {
     db.notes = Array.isArray(saved.notes) ? saved.notes : [];
     db.cats = (Array.isArray(saved.cats) && saved.cats.length) ? saved.cats : DEFAULT_CATS.map(x => ({ ...x }));
-    db.meta = Object.assign({ code: '', auto: true, last: 0, catLast: '' }, saved.meta || {});
+    db.meta = Object.assign({ code: '', auto: true, on: true, last: 0, catLast: '' }, saved.meta || {});
   }
+  // 老版本只存了 sbUrl/sbKey，这里顺手把「云端开关」补上，空间码沿用
+  if (db.meta.on === undefined) db.meta.on = true;
+  if (!db.meta.code && (db.meta.sbUrl || db.meta.sbKey)) db.meta.on = false;
+
   renderHome();
   renderCats();
   renderSync();
+  updateRail();
 
-  if (db.meta.sbUrl && db.meta.sbKey) {
+  if (syncReady()) {
     setTimeout(() => connectCloud(true), 600);
   }
 
   // 回到前台、网络恢复时补一次同步
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && db.meta.sbUrl && db.meta.sbKey) {
+    if (!document.hidden && syncReady()) {
       if (Date.now() - (db.meta.last || 0) > 20000) syncNow(true);
     }
   });
   window.addEventListener('online', () => {
-    if (db.meta.sbUrl && db.meta.sbKey) syncNow(true);
+    if (syncReady()) syncNow(true);
   });
   window.addEventListener('offline', () => {
     if (rtState === 'live') { rtState = 'down'; updateSyncStatus(); }
