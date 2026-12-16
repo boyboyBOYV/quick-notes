@@ -935,7 +935,7 @@ function openCrop(src, onDone) {
     cv.width = sw; cv.height = sh;
     cv.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
     let out = src;
-    try { out = cv.toDataURL('image/jpeg', 0.92); } catch (_) { }
+    try { out = canvasToDataURL(cv, sh >= sw * 1.6); } catch (_) { }
     closeCrop();
     if (onDone) onDone(out);
   };

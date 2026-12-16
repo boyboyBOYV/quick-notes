@@ -271,13 +271,37 @@ function subscribeRealtime() {
   sbCh = sb.channel('qn-' + space)
     .on('postgres_changes', { event: '*', schema: 'public', table: T_NOTE, filter: 'space=eq.' + space }, p => onRemote('note', p.new))
     .on('postgres_changes', { event: '*', schema: 'public', table: T_CAT, filter: 'space=eq.' + space }, p => onRemote('cat', p.new))
+    .on('broadcast', { event: 'sync' }, () => onSyncSignal())
     .subscribe(st => {
-      if (st === 'SUBSCRIBED') { rtState = 'live'; if (syncState !== 'busy') syncState = 'ok'; }
+      if (st === 'SUBSCRIBED') {
+        rtState = 'live'; if (syncState !== 'busy') syncState = 'ok';
+        if (pingPending) { pingPending = false; sendSyncSignal(); }
+      }
       else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') { rtState = 'down'; scheduleRetry(); }
       else if (st === 'CONNECTING') { rtState = 'connecting'; }
       updateSyncStatus();
       if (ui.tab === 'sync') renderSync();
     });
+}
+
+/* 大笔记（带长图，整行超过 1MB）走不了 postgres_changes 实时推送，
+   推完数据后在同一条实时通道发一个极小的 broadcast 信号，让其他设备主动拉一次 */
+let pingPending = false;
+let pingTimer = null;
+function sendSyncSignal() {
+  if (!sb || !sbCh) return;
+  if (rtState !== 'live') { pingPending = true; return; }
+  try {
+    const r = sbCh.send({ type: 'broadcast', event: 'sync', payload: { t: Date.now() } });
+    if (r && r.catch) r.catch(() => { });
+  } catch (e) { }
+}
+function onSyncSignal() {
+  if (!syncReady() || !db.meta.auto) return;
+  clearTimeout(pingTimer);
+  pingTimer = setTimeout(() => {
+    if (syncReady() && navigator.onLine) syncNow(true);
+  }, 250);
 }
 
 function scheduleRetry() {
@@ -379,8 +403,8 @@ async function syncNow(silent) {
     const space = db.meta.code;
     const mN = await idMap(T_NOTE, space);
     const mC = await idMap(T_CAT, space);
-    await pushNewer(T_NOTE, space, db.notes, mN);
-    await pushNewer(T_CAT, space, db.cats, mC);
+    const pushed = (await pushNewer(T_NOTE, space, db.notes, mN)) + (await pushNewer(T_CAT, space, db.cats, mC));
+    if (pushed > 0) sendSyncSignal();
 
     const c1 = await pullNewer(T_NOTE, space, await idMap(T_NOTE, space), 'note');
     const c2 = await pullNewer(T_CAT, space, await idMap(T_CAT, space), 'cat');
@@ -642,12 +666,34 @@ function loadImageFile(file) {
     img.src = url;
   });
 }
+// canvas 编码：长截图/文字图优先 WebP（清晰度相同体积更小），浏览器不支持时回落 JPEG 高质量
+function canvasToDataURL(cv, longPic) {
+  if (longPic) {
+    try {
+      const u = cv.toDataURL('image/webp', 0.92);
+      if (u.indexOf('data:image/webp') === 0) return u;
+    } catch (_) { }
+    return cv.toDataURL('image/jpeg', 0.9);
+  }
+  return cv.toDataURL('image/jpeg', 0.86);
+}
 async function compressImage(file) {
   const img = await loadImageFile(file);
-  const MAX = 1400;
   let w = img.naturalWidth || img.width;
   let h = img.naturalHeight || img.height;
-  const s = Math.min(1, MAX / Math.max(w, h));
+  if (!w || !h) throw new Error('bad image');
+  // 竖向长截图（高 ≥ 宽×1.6）只按「宽度」和总像素封顶，不按最长边等比缩放：
+  // 旧逻辑 MAX=1400 会把 1206×9000 的长截图压成 183×1400，字全糊
+  const longPic = h >= w * 1.6;
+  let s = 1;
+  if (longPic) {
+    const MAX_W = 1400;      // 宽度上限：原宽不超过 1400 就保持 1:1 原始像素
+    const MAX_AREA = 14e6;   // 总像素上限约 1400 万
+    const MAX_H = 16000;     // 高度上限
+    s = Math.min(1, MAX_W / w, Math.sqrt(MAX_AREA / (w * h)), MAX_H / h);
+  } else {
+    s = Math.min(1, 1600 / Math.max(w, h));
+  }
   w = Math.max(1, Math.round(w * s));
   h = Math.max(1, Math.round(h * s));
   const cv = document.createElement('canvas');
@@ -656,7 +702,7 @@ async function compressImage(file) {
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, w, h);
   ctx.drawImage(img, 0, 0, w, h);
-  return cv.toDataURL('image/jpeg', 0.82);
+  return canvasToDataURL(cv, longPic);
 }
 
 /* ---------- 12. 手势：滑动删除 ---------- */
