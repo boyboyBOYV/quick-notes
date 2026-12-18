@@ -813,10 +813,11 @@ input,textarea{font-family:inherit;}
   .chip:hover{box-shadow:0 0 0 .5px var(--sep),0 4px 12px -6px rgba(0,0,0,.25);}
   .chip.on:hover{box-shadow:none;}
 
-  /* 卡片排成多列 */
-  #list{column-count:1;column-gap:16px;max-width:900px;}
-  #list>.row,#list>.group-h,#list>.empty{break-inside:avoid;}
-  #list>.group-h,#list>.done-h,#list>.empty{column-span:all;}
+  /* 卡片排成多列（多列由 JS 分到 .cols>.col 里，不用 CSS column-count，Safari 多列有 bug） */
+  #list{max-width:900px;}
+  .cols{display:flex;align-items:flex-start;gap:16px;}
+  .cols>.col{flex:1 1 0;min-width:0;display:flex;flex-direction:column;}
+  .col-stage{position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none;}
   /* 桌面上卡片自带时间，不再用「今天/昨天」大标题切开版式 */
   #list>.group-h:not(.done-h){display:none;}
   .group-h{margin:22px 0 12px;font-size:12.5px;}
@@ -868,9 +869,8 @@ input,textarea{font-family:inherit;}
   #list .empty p{max-width:520px;}
 }
 @media (min-width:1200px){
-  #list{column-count:2;max-width:none;}
+  #list{max-width:none;}
 }
 @media (min-width:1520px){
-  #list{column-count:3;}
   .view{padding:0 56px 150px;}
 }

@@ -318,6 +318,14 @@ function noteHTML(n, i) {
   </div>`;
 }
 
+function listCols() {
+  if (window.matchMedia('(min-width:1520px)').matches) return 3;
+  if (window.matchMedia('(min-width:1200px)').matches) return 2;
+  return 1;
+}
+let _lastCols = 1;
+let _lastListW = 0;
+
 function renderHome() {
   const total = liveNotes().length;
   const today = liveNotes().filter(n => groupOf(n.c) === '今天').length;
@@ -341,6 +349,8 @@ function renderHome() {
   const done = list.filter(n => n.done);
 
   const box = $('#list');
+  const cols = listCols();
+  _lastCols = cols;
   if (!list.length) {
     box.innerHTML = `<div class="empty">
       <div class="eic">
@@ -352,7 +362,7 @@ function renderHome() {
       <p>${ui.q ? '换个关键词试试' : '点右下角的 ＋，随手记一个知识点，拍照也行'}</p>
       ${ui.q ? '' : '<button class="go" id="emptyGo">开始记录</button>'}
     </div>`;
-  } else {
+  } else if (cols === 1) {
     const groups = new Map();
     todo.forEach(n => {
       const g = groupOf(n.c);
@@ -384,6 +394,73 @@ function renderHome() {
       if (ui.showDone) done.forEach(n => { html += noteHTML(n, idx++); });
     }
     box.innerHTML = html;
+    markClamps(box);
+  } else {
+    /* 桌面多列：不用 CSS column-count（Safari / iPadOS 多列会把列排歪或溢出屏幕），
+       改用 flex 列 + 按高度手动分列 */
+    let idx = 0;
+    const blocks = [];
+    if (todo.length) blocks.push({ cols: true, items: todo.map(n => noteHTML(n, idx++)) });
+    else blocks.push({ html: `<div class="empty small">
+        <div class="eic" style="width:56px;height:56px;border-radius:18px;margin-bottom:14px">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 12.6l4.4 4.4L18.9 7.4"/></svg>
+        </div>
+        <h3>都标记完成了</h3>
+        <p>${ui.q ? '这些关键词下的笔记都已完成' : '下面的「已完成」里可以点开翻看'}</p>
+      </div>` });
+    if (done.length) {
+      blocks.push({ html: `<button class="group-h done-h${ui.showDone ? ' on' : ''}" id="doneToggle">
+        <span>已完成</span><span class="cn">${done.length}</span>
+        <svg class="cv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5l6 6 6-6"/></svg>
+      </button>` });
+      if (ui.showDone) blocks.push({ cols: true, items: done.map(n => noteHTML(n, idx++)) });
+    }
+    box.innerHTML = '';
+    const gap = 16;
+    const fullW = box.clientWidth || 1026;
+    _lastListW = fullW;
+    const colW = Math.max(200, Math.floor((fullW - gap * (cols - 1)) / cols));
+    blocks.forEach(b => {
+      if (!b.cols) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = b.html;
+        while (tmp.firstChild) box.appendChild(tmp.firstChild);
+        return;
+      }
+      const stage = document.createElement('div');
+      stage.className = 'col col-stage';
+      stage.style.width = colW + 'px';
+      stage.innerHTML = b.items.join('');
+      document.body.appendChild(stage);
+      const rows = Array.from(stage.children);
+      const hs = rows.map(r => r.getBoundingClientRect().height + 14);
+      const totalH = hs.reduce((x, y) => x + y, 0);
+      // 保持从上到下、从左到右的时间顺序，在累计高度最接近 i/cols 的位置切列
+      const pre = [0];
+      hs.forEach(h => pre.push(pre[pre.length - 1] + h));
+      const cuts = [0];
+      let prev = 0;
+      for (let k = 1; k < cols; k++) {
+        const target = k * totalH / cols;
+        let best = prev + 1, bd = Infinity;
+        const maxC = rows.length - (cols - k);
+        for (let c = prev + 1; c <= maxC; c++) {
+          const d = Math.abs(pre[c] - target);
+          if (d < bd) { bd = d; best = c; }
+        }
+        cuts.push(best); prev = best;
+      }
+      cuts.push(rows.length);
+      const buckets = Array.from({ length: cols }, () => []);
+      for (let k = 0; k < cols; k++) for (let i = cuts[k]; i < cuts[k + 1]; i++) buckets[k].push(rows[i]);
+      const wrap = document.createElement('div');
+      wrap.className = 'cols';
+      wrap.innerHTML = '<div class="col"></div>'.repeat(cols);
+      const colEls = Array.from(wrap.children);
+      buckets.forEach((arr, k) => arr.forEach(r => colEls[k].appendChild(r)));
+      box.appendChild(wrap);
+      stage.remove();
+    });
     markClamps(box);
   }
   animateNext = false;
@@ -802,7 +879,13 @@ let _mcT = 0;
 window.addEventListener('resize', () => {
   if (viewerEl.classList.contains('on')) { vBox(); vClamp(); vRender(false); }
   clearTimeout(_mcT);
-  _mcT = setTimeout(() => markClamps(document.querySelector('#list')), 160);
+  _mcT = setTimeout(() => {
+    const box = document.querySelector('#list');
+    if (!box) return;
+    const c = listCols();
+    if (c !== _lastCols || (c > 1 && Math.abs(box.clientWidth - _lastListW) > 24)) { renderHome(); return; }
+    markClamps(box);
+  }, 160);
 });
 
 /* ---------- 6.5 框选裁剪 ---------- */

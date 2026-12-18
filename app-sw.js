@@ -1,13 +1,13 @@
 /* 快速笔记 · Service Worker
    页面和 css/js 一律 network-first：改版后一刷新就是新版；
    图片等静态资源 cache-first + 后台更新；断网时全部回落到缓存。 */
-const VER = 'qn-v8';
+const VER = 'qn-v9';
 const CORE = [
   './',
   './index.html',
-  './styles.css?v=20261216a',
-  './app.js?v=20261216a',
-  './app2.js?v=20261216a',
+  './styles.css?v=20261218a',
+  './app.js?v=20261218a',
+  './app2.js?v=20261218a',
   './manifest.json',
   './apple-touch-icon.png',
   './icon-192.png',
