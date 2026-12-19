@@ -170,7 +170,9 @@ input,textarea{font-family:inherit;}
   position:relative;margin-bottom:9px;border-radius:18px;
   touch-action:pan-y;
   -webkit-user-select:none;user-select:none;
+  -webkit-touch-callout:none;
 }
+.row img{-webkit-touch-callout:none;-webkit-user-drag:none;}
 .row-act{
   position:absolute;inset:0;display:flex;align-items:center;justify-content:flex-end;
   border-radius:18px;overflow:hidden;background:var(--fill);
@@ -193,7 +195,9 @@ input,textarea{font-family:inherit;}
 @keyframes rise{from{opacity:0;transform:translateY(14px) scale(.985);}to{opacity:1;transform:none;}}
 .note:active{box-shadow:0 2px 10px rgba(0,0,0,.1);}
 
-.nh{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;}
+.nh{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;}
+.nh .tag{min-width:0;max-width:52%;}
+.nh .tag span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .tag{
   display:inline-flex;align-items:center;gap:5px;
   padding:3px 9px 3px 7px;border-radius:9px;
@@ -873,4 +877,72 @@ input,textarea{font-family:inherit;}
 }
 @media (min-width:1520px){
   .view{padding:0 56px 150px;}
+}
+
+/* ===== 置顶标记 ===== */
+.pin-badge{
+  display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;
+  height:20px;padding:0 6px 0 5px;border-radius:6px;
+  background:rgba(10,132,255,.12);color:var(--blue);
+  font-size:11px;font-weight:600;line-height:1;letter-spacing:.01em;
+}
+.pin-badge svg{width:11px;height:11px;transform:rotate(28deg);}
+@media (prefers-color-scheme: dark){
+  .pin-badge{background:rgba(10,132,255,.2);}
+}
+.group-h.pin-h{color:var(--blue);}
+@media (max-width:370px){
+  .pin-badge{padding:0 5px;}
+  .pin-badge span{display:none;}
+  .pin-badge svg{width:12px;height:12px;}
+}
+
+/* ===== 长按菜单（置顶 / 编辑 / 删除） ===== */
+.ctx-scrim{
+  position:absolute;inset:0;z-index:60;
+  background:rgba(0,0,0,.18);
+  opacity:0;pointer-events:none;
+  transition:opacity .22s var(--ease);
+  -webkit-backdrop-filter:blur(1.5px);backdrop-filter:blur(1.5px);
+}
+.ctx-scrim.on{opacity:1;pointer-events:auto;}
+.ctx-menu{
+  position:absolute;z-index:65;width:208px;
+  padding:5px;border-radius:16px;
+  background:rgba(255,255,255,.88);
+  -webkit-backdrop-filter:saturate(180%) blur(26px);backdrop-filter:saturate(180%) blur(26px);
+  box-shadow:0 20px 54px -14px rgba(0,0,0,.42),0 0 0 .5px rgba(0,0,0,.08),0 2px 8px rgba(0,0,0,.06);
+  opacity:0;visibility:hidden;pointer-events:none;
+  transform:scale(.84);transform-origin:50% 50%;
+  transition:opacity .16s var(--ease),transform .32s var(--spring),visibility 0s .32s;
+}
+.ctx-menu.on{
+  opacity:1;visibility:visible;pointer-events:auto;transform:scale(1);
+  transition:opacity .16s var(--ease),transform .32s var(--spring),visibility 0s;
+}
+.ctx-item{
+  width:100%;display:flex;align-items:center;gap:12px;
+  padding:11px 12px;border:0;border-radius:11px;background:none;
+  font-size:16px;font-weight:400;color:var(--text);text-align:left;
+  -webkit-user-select:none;user-select:none;
+  transition:background .15s var(--ease),transform .18s var(--spring);
+}
+.ctx-item svg{width:19px;height:19px;flex:0 0 auto;color:var(--blue);}
+.ctx-item[data-ctx="pin"] svg{transform:rotate(28deg);}
+.ctx-item span{flex:1;min-width:0;}
+.ctx-item:active{background:var(--fill);transform:scale(.985);}
+@media (hover:hover){ .ctx-item:hover{background:var(--fill);} }
+.ctx-item.danger,.ctx-item.danger svg{color:var(--red);}
+.ctx-sep{height:.5px;background:var(--sep);margin:4px 10px;}
+.row.pressing .note{transform:scale(.972);box-shadow:0 2px 10px rgba(0,0,0,.12);}
+.row.ctx-src .note{
+  transform:scale(1.028);
+  box-shadow:0 20px 46px -16px rgba(0,0,0,.36),0 2px 8px rgba(0,0,0,.08);
+}
+@media (prefers-color-scheme: dark){
+  .ctx-menu{
+    background:rgba(44,44,46,.88);
+    box-shadow:0 20px 54px -14px rgba(0,0,0,.85),0 0 0 .5px rgba(255,255,255,.12),0 2px 8px rgba(0,0,0,.4);
+  }
+  .row.ctx-src .note{box-shadow:0 20px 46px -16px rgba(0,0,0,.85),0 0 0 .5px var(--sep);}
 }

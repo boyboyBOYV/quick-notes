@@ -53,6 +53,20 @@ function delNote(id) {
   scheduleSync();
 }
 
+/* 置顶 / 取消置顶（pin 存置顶那一刻的时间戳，0 表示未置顶；u 同步更新以便跨端合并） */
+function togglePin(id) {
+  const n = db.notes.find(x => x.id === id && !x.del);
+  if (!n) return;
+  const now = Math.max(Date.now(), (n.u || n.c || 0) + 1);
+  n.pin = n.pin ? 0 : now;
+  n.u = now;
+  persist();
+  renderHome();
+  renderCats();
+  toast(n.pin ? '已置顶' : '已取消置顶');
+  scheduleSync();
+}
+
 /* 快速改分类 */
 function openCatPicker(id) {
   const n = db.notes.find(x => x.id === id);
@@ -705,6 +719,110 @@ async function compressImage(file) {
   return canvasToDataURL(cv, longPic);
 }
 
+/* ---------- 11.5 长按菜单：置顶 / 编辑 / 删除 ---------- */
+let ctxOpen = false;
+let ctxNoteId = null;
+let ctxRow = null;
+let ctxUI = null;
+
+function closeCtx() {
+  if (!ctxOpen) return;
+  ctxOpen = false;
+  ctxNoteId = null;
+  if (ctxUI) {
+    ctxUI.scrimEl.classList.remove('on');
+    ctxUI.menu.classList.remove('on');
+  }
+  if (ctxRow) ctxRow.classList.remove('ctx-src');
+  ctxRow = null;
+}
+
+function openCtx(row, id, px, py) {
+  const n = db.notes.find(x => x.id === id && !x.del);
+  if (!n || !ctxUI) return;
+  if (ctxRow && ctxRow !== row) ctxRow.classList.remove('ctx-src');
+  // 菜单弹出前先收起滑开的删除按钮
+  $$('.row[data-x="-84"]').forEach(r => {
+    r.dataset.x = '0';
+    const nt = r.querySelector('.note');
+    if (nt) nt.style.transform = 'translateX(0px)';
+    const act = r.querySelector('.row-act');
+    if (act) act.style.opacity = '';
+  });
+  ctxRow = row;
+  ctxNoteId = id;
+  ctxOpen = true;
+  const pinTxt = ctxUI.menu.querySelector('#ctxPinTxt');
+  if (pinTxt) pinTxt.textContent = n.pin ? '取消置顶' : '置顶';
+  row.classList.add('ctx-src');
+
+  const app = $('#app');
+  const ar = app.getBoundingClientRect();
+  const rr = row.getBoundingClientRect();
+  const mw = ctxUI.menu.offsetWidth || 208;
+  const mh = ctxUI.menu.offsetHeight || 148;
+  const pad = 10;
+  const visTop = Math.max(rr.top, ar.top);
+  const visBot = Math.min(rr.bottom, ar.bottom);
+  let left, top;
+  if (px != null && py != null) {
+    left = px - ar.left - mw / 2;
+    top = py - ar.top + 10;
+    if (top + mh > ar.height - pad) top = py - ar.top - mh - 10;
+  } else {
+    left = rr.left - ar.left + rr.width / 2 - mw / 2;
+    const below = ar.bottom - visBot;
+    const above = visTop - ar.top;
+    if (below >= mh + 12) top = visBot - ar.top + 6;
+    else if (above >= mh + 12) top = visTop - ar.top - mh - 6;
+    else top = (ar.height - mh) / 2;
+  }
+  left = Math.max(pad, Math.min(ar.width - mw - pad, left));
+  top = Math.max(pad, Math.min(ar.height - mh - pad, top));
+  ctxUI.menu.style.left = Math.round(left) + 'px';
+  ctxUI.menu.style.top = Math.round(top) + 'px';
+  void ctxUI.menu.offsetWidth;
+  ctxUI.scrimEl.classList.add('on');
+  ctxUI.menu.classList.add('on');
+}
+
+(function buildCtxMenu() {
+  const app = $('#app');
+  if (!app) return;
+  const scrimEl = document.createElement('div');
+  scrimEl.className = 'ctx-scrim';
+  const menu = document.createElement('div');
+  menu.className = 'ctx-menu';
+  menu.id = 'ctxMenu';
+  menu.setAttribute('role', 'menu');
+  const IC = {
+    pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
+    edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>',
+    del: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>'
+  };
+  menu.innerHTML =
+    `<button class="ctx-item" data-ctx="pin" role="menuitem">${IC.pin}<span id="ctxPinTxt">置顶</span></button>` +
+    `<button class="ctx-item" data-ctx="edit" role="menuitem">${IC.edit}<span>编辑</span></button>` +
+    `<div class="ctx-sep"></div>` +
+    `<button class="ctx-item danger" data-ctx="del" role="menuitem">${IC.del}<span>删除</span></button>`;
+  app.appendChild(scrimEl);
+  app.appendChild(menu);
+  ctxUI = { scrimEl, menu };
+
+  scrimEl.addEventListener('click', closeCtx);
+  menu.addEventListener('click', e => {
+    const b = e.target.closest('[data-ctx]');
+    if (!b) return;
+    const id = ctxNoteId;
+    const act = b.dataset.ctx;
+    closeCtx();
+    if (!id) return;
+    if (act === 'pin') togglePin(id);
+    else if (act === 'edit') setTimeout(() => openCompose(id), 80);
+    else if (act === 'del') setTimeout(() => delNote(id), 80);
+  });
+})();
+
 /* ---------- 12. 手势：滑动删除 ---------- */
 (function bindSwipe() {
   const views = $('#views');
@@ -713,6 +831,7 @@ async function compressImage(file) {
 
   views.addEventListener('pointerdown', e => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (ctxOpen) return;
     const row = e.target.closest('.row');
     if (!row) return;
     if (e.target.closest('.row-act')) return;
@@ -722,6 +841,7 @@ async function compressImage(file) {
   });
 
   views.addEventListener('pointermove', e => {
+    if (ctxOpen) return;
     if (!st || e.pointerId !== st.pid) return;
     const dx = e.clientX - st.x0;
     const dy = e.clientY - st.y0;
@@ -743,6 +863,7 @@ async function compressImage(file) {
 
   const finish = e => {
     if (!st) return;
+    if (ctxOpen) { st.row.classList.remove('dragging'); st = null; return; }
     const row = st.row, note = st.note, moved = st.moved;
     st = null;
     row.classList.remove('dragging');
@@ -764,9 +885,77 @@ async function compressImage(file) {
   views.addEventListener('pointercancel', finish);
 })();
 
+/* ---------- 12.5 长按呼出菜单（触摸 / 触控笔 / 鼠标按住） ---------- */
+(function bindLongPress() {
+  const views = $('#views');
+  const HOLD = 460;
+  let lp = null;
+  let ptrType = '';
+  const cancel = () => {
+    if (!lp) return;
+    clearTimeout(lp.timer);
+    lp.row.classList.remove('pressing');
+    lp = null;
+  };
+
+  views.addEventListener('pointerdown', e => {
+    ptrType = e.pointerType || 'mouse';
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (ctxOpen || lp) return;
+    if (e.target.closest('.row-act, button, a, input, textarea')) return;
+    const row = e.target.closest('.row');
+    if (!row) return;
+    if (row.dataset.x === '-84') return;
+    const id = row.dataset.id;
+    if (!id) return;
+    lp = { row, id, x: e.clientX, y: e.clientY, pid: e.pointerId };
+    row.classList.add('pressing');
+    lp.timer = setTimeout(() => {
+      if (!lp) return;
+      const cur = lp;
+      lp = null;
+      cur.row.classList.remove('pressing');
+      if (ctxOpen) return;
+      suppressClick = true;
+      if (navigator.vibrate) { try { navigator.vibrate(8); } catch (_) { } }
+      openCtx(cur.row, cur.id);
+      // 抬手后再放开 click 抑制，防止松手瞬间误触打开详情
+      const release = () => setTimeout(() => { suppressClick = false; }, 180);
+      window.addEventListener('pointerup', release, { once: true, capture: true });
+      window.addEventListener('pointercancel', release, { once: true, capture: true });
+    }, HOLD);
+  });
+
+  views.addEventListener('pointermove', e => {
+    if (!lp || e.pointerId !== lp.pid) return;
+    if (Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > 10) cancel();
+  });
+  views.addEventListener('pointerup', e => { if (lp && e.pointerId === lp.pid) cancel(); });
+  views.addEventListener('pointercancel', e => { if (lp && e.pointerId === lp.pid) cancel(); });
+
+  // 鼠标右键（桌面）：在同一位置呼出菜单；触摸设备只走上面的长按定时器
+  views.addEventListener('contextmenu', e => {
+    const row = e.target.closest('.row');
+    if (!row) return;
+    if (e.target.closest('.row-act, button, a, input, textarea')) return;
+    e.preventDefault();
+    if (ptrType !== 'mouse' || ctxOpen) return;
+    cancel();
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 260);
+    openCtx(row, row.dataset.id, e.clientX, e.clientY);
+  });
+})();
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && ctxOpen) closeCtx();
+});
+window.addEventListener('resize', () => { if (ctxOpen) closeCtx(); });
+
 /* ---------- 13. 事件绑定 ---------- */
 $('#views').addEventListener('click', e => {
   if (suppressClick) return;
+  if (ctxOpen) { closeCtx(); return; }
 
   // 点列表空白处收起已滑开的行
   $$('.row[data-x="-84"]').forEach(r => {
@@ -832,6 +1021,7 @@ $('#views').addEventListener('click', e => {
 });
 
 $('#views').addEventListener('scroll', () => {
+  if (ctxOpen) closeCtx();
   const top = $('#views').scrollTop;
   $('#nav').classList.toggle('solid', top > 34);
   if (ui.tab === 'home') scrollPos.home = top;
@@ -849,6 +1039,7 @@ $('#fab').addEventListener('click', () => openCompose());
 $$('.tab').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
 
 function switchTab(tab) {
+  if (ctxOpen) closeCtx();
   if (ui.tab === tab) {
     $('#views').scrollTo({ top: 0, behavior: 'smooth' });
     return;
