@@ -902,7 +902,7 @@ function openCtx(row, id, px, py) {
     ptrType = e.pointerType || 'mouse';
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (ctxOpen || lp) return;
-    if (e.target.closest('.row-act, button, a, input, textarea')) return;
+    if (e.target.closest('.row-act, button, input, textarea')) return;
     const row = e.target.closest('.row');
     if (!row) return;
     if (row.dataset.x === '-84') return;
@@ -916,6 +916,10 @@ function openCtx(row, id, px, py) {
       lp = null;
       cur.row.classList.remove('pressing');
       if (ctxOpen) return;
+      // 清掉 iOS 在长按判定期间可能已经开始的文字选区，避免系统原生菜单叠上来
+      try { const s = window.getSelection(); if (s && s.rangeCount) s.removeAllRanges(); } catch (_) { }
+      const ae = document.activeElement;
+      if (ae && ae !== document.body && ae.blur) { try { ae.blur(); } catch (_) { } }
       suppressClick = true;
       if (navigator.vibrate) { try { navigator.vibrate(8); } catch (_) { } }
       openCtx(cur.row, cur.id);
@@ -937,13 +941,21 @@ function openCtx(row, id, px, py) {
   views.addEventListener('contextmenu', e => {
     const row = e.target.closest('.row');
     if (!row) return;
-    if (e.target.closest('.row-act, button, a, input, textarea')) return;
+    if (e.target.closest('.row-act, button, input, textarea')) return;
     e.preventDefault();
     if (ptrType !== 'mouse' || ctxOpen) return;
     cancel();
     suppressClick = true;
     setTimeout(() => { suppressClick = false; }, 260);
     openCtx(row, row.dataset.id, e.clientX, e.clientY);
+  });
+
+  // 兜底：禁止在卡片上开始原生文字选择/拖拽（输入框、编辑弹层不受影响）
+  ['selectstart', 'dragstart'].forEach(ev => {
+    document.addEventListener(ev, e => {
+      const t = e.target;
+      if (t && t.closest && t.closest('#list .row')) e.preventDefault();
+    }, true);
   });
 })();
 
@@ -1014,8 +1026,11 @@ $('#views').addEventListener('click', e => {
       if (n) n.style.transform = 'translateX(0px)';
       return;
     }
-    const img = e.target.closest('.ni img');
-    if (img) { viewImage(img.src); return; }
+    const ih = e.target.closest('.ni .imh');
+    if (ih) {
+      const im = ih.parentNode.querySelector('img');
+      if (im) { viewImage(im.src); return; }
+    }
     openDetail(row.dataset.id);
   }
 });

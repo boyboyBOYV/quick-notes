@@ -302,7 +302,7 @@ function noteHTML(n, i) {
   let imgHTML = '';
   if (imgs.length) {
     imgHTML = `<div class="ni ${imgs.length === 1 ? 'one' : ''}">` +
-      imgs.map(src => `<img src="${src}" alt="" loading="lazy">`).join('') +
+      imgs.map(src => `<span class="nii"><img src="${src}" alt="" loading="lazy" draggable="false"><i class="imh" aria-hidden="true"></i></span>`).join('') +
       (rest > 0 ? `<div class="more">+${rest}</div>` : '') + `</div>`;
   }
   const cls = ['note'];

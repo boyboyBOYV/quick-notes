@@ -173,6 +173,19 @@ input,textarea{font-family:inherit;}
   -webkit-touch-callout:none;
 }
 .row img{-webkit-touch-callout:none;-webkit-user-drag:none;}
+/* 长按卡片时彻底屏蔽 iOS 原生文字选择 / 查词 / Live Text 菜单，只保留应用自己的长按菜单 */
+#list .row,
+#list .row *{
+  -webkit-user-select:none !important;
+  user-select:none !important;
+  -webkit-touch-callout:none !important;
+}
+#list .row::selection,#list .row *::selection{background:transparent;color:inherit;}
+.ctx-menu,.ctx-menu *{
+  -webkit-user-select:none !important;
+  user-select:none !important;
+  -webkit-touch-callout:none !important;
+}
 .row-act{
   position:absolute;inset:0;display:flex;align-items:center;justify-content:flex-end;
   border-radius:18px;overflow:hidden;background:var(--fill);
@@ -230,12 +243,19 @@ input,textarea{font-family:inherit;}
   background:linear-gradient(to bottom,rgba(255,255,255,0),var(--card) 82%);
 }
 .ni{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px;}
-.ni img{
-  width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:10px;
-  background:var(--fill);display:block;
+.ni .nii{
+  position:relative;display:block;aspect-ratio:1/1;
+  border-radius:10px;overflow:hidden;background:var(--fill);
 }
+.ni img{
+  width:100%;height:100%;object-fit:cover;display:block;
+  pointer-events:none; /* 让透明覆盖层接管触摸，避免 iOS 对图片触发 Live Text 取字 */
+  -webkit-user-select:none;user-select:none;
+  -webkit-touch-callout:none;-webkit-user-drag:none;
+}
+.ni .imh{position:absolute;inset:0;z-index:1;display:block;cursor:zoom-in;}
 .ni.one{grid-template-columns:76px;}
-.ni.one img{width:76px;height:76px;}
+.ni.one .nii{width:76px;height:76px;aspect-ratio:auto;}
 .ni .more{
   aspect-ratio:1/1;display:grid;place-items:center;border-radius:10px;
   background:var(--fill);color:var(--text2);font-size:13px;font-weight:500;
@@ -387,7 +407,7 @@ input,textarea{font-family:inherit;}
 .sd-meta .tm{font-size:12.5px;color:var(--text3);}
 .sd-text{font-size:16.5px;line-height:1.62;word-break:break-word;}
 .sd-imgs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px;}
-.sd-imgs img{width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:14px;background:var(--fill);display:block;}
+.sd-imgs img{width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:14px;background:var(--fill);display:block;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;}
 .sd-imgs img:only-child{grid-column:1 / -1;aspect-ratio:auto;max-height:52vh;object-fit:contain;background:var(--fill);}
 .sd-acts{display:flex;gap:10px;margin-top:22px;}
 .act{
