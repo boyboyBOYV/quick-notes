@@ -301,8 +301,11 @@ function noteHTML(n, i) {
   const rest = (n.imgs || []).length - imgs.length;
   let imgHTML = '';
   if (imgs.length) {
+    // 列表缩略图故意不用 <img>：改为 CSS 背景图。<img> 会被 iPadOS 的「实况文本 / Live Text」
+    // 识别出图片里的文字并在长按时弹系统「拷贝/查询/翻译…」菜单；背景图不会成为取字目标。
+    const cssUrl = s => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/[\r\n]/g, '');
     imgHTML = `<div class="ni ${imgs.length === 1 ? 'one' : ''}">` +
-      imgs.map(src => `<span class="nii"><img src="${src}" alt="" loading="lazy" draggable="false"><i class="imh" aria-hidden="true"></i></span>`).join('') +
+      imgs.map((src, idx) => `<span class="nii" role="img" aria-label="笔记图片" data-i="${idx}" style="background-image:url('${cssUrl(src)}')"><i class="imh" aria-hidden="true"></i></span>`).join('') +
       (rest > 0 ? `<div class="more">+${rest}</div>` : '') + `</div>`;
   }
   const cls = ['note'];
@@ -585,6 +588,7 @@ const IC_CLOUD_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 
 function renderSync() {
   const on = syncReady();
+  const buildVer = (document.querySelector('meta[name="qn-build"]') || {}).content || '';
   const box = $('#syncBox');
   box.innerHTML = on ? `
     <div class="card sync-card">
@@ -646,7 +650,7 @@ function renderSync() {
       <button class="cell" id="btnImport"><span class="cname">导入备份合并</span><span class="chev">›</span></button>
       <button class="cell danger" id="btnClear"><span class="cname">清空本机笔记</span><span class="chev">›</span></button>
     </div>
-    <p class="foot">笔记先写进本机数据库，联网后自动推到云端；<br>两台设备按修改时间合并，不会互相覆盖。</p>`;
+    <p class="foot">笔记先写进本机数据库，联网后自动推到云端；<br>两台设备按修改时间合并，不会互相覆盖。${buildVer ? `<br>当前版本 ${esc(buildVer)}` : ''}</p>`;
 
   bindSyncEvents();
   updateRail();

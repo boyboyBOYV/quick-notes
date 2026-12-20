@@ -1,13 +1,13 @@
 /* 快速笔记 · Service Worker
    页面和 css/js 一律 network-first：改版后一刷新就是新版；
    图片等静态资源 cache-first + 后台更新；断网时全部回落到缓存。 */
-const VER = 'qn-v11';
+const VER = 'qn-v12';
 const CORE = [
   './',
   './index.html',
-  './styles.css?v=20261219b',
-  './app.js?v=20261219b',
-  './app2.js?v=20261219b',
+  './styles.css?v=20261220a',
+  './app.js?v=20261220a',
+  './app2.js?v=20261220a',
   './manifest.json',
   './apple-touch-icon.png',
   './icon-192.png',
@@ -16,7 +16,7 @@ const CORE = [
 
 self.addEventListener('install', e => {
   e.waitUntil(
-    caches.open(VER).then(c => c.addAll(CORE)).then(() => self.skipWaiting())
+    caches.open(VER).then(c => c.addAll(CORE.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())
   );
 });
 
@@ -36,7 +36,7 @@ self.addEventListener('fetch', e => {
 
   if (req.mode === 'navigate') {
     e.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-store' })
         .then(r => {
           const copy = r.clone();
           caches.open(VER).then(c => c.put('./index.html', copy));
@@ -52,7 +52,7 @@ self.addEventListener('fetch', e => {
   const isCode = /\.(css|js)$/.test(url.pathname);
   if (isCode) {
     e.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-store' })
         .then(r => {
           if (r && r.ok) {
             const copy = r.clone();

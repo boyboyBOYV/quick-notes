@@ -725,10 +725,35 @@ let ctxNoteId = null;
 let ctxRow = null;
 let ctxUI = null;
 
+/* iPadOS 的原生文字选择 / 取字手势（UIKit 手势）可能比 460ms 的长按判定更晚启动，
+   单靠 CSS 并不能在所有系统版本上拦住它。菜单打开期间持续清空原生选区，
+   系统「拷贝 / 查询 / 翻译 / 搜索网页 / 学习…」菜单就没有附着对象。 */
+function clearNativeSelection() {
+  try {
+    const s = window.getSelection();
+    if (s && s.rangeCount) s.removeAllRanges();
+  } catch (_) { }
+}
+let ctxSelGuard = null;
+function startSelGuard() {
+  clearNativeSelection();
+  if (ctxSelGuard) return;
+  let ticks = 0;
+  ctxSelGuard = setInterval(() => {
+    if (!ctxOpen || ++ticks > 45) { clearInterval(ctxSelGuard); ctxSelGuard = null; return; }
+    clearNativeSelection();
+  }, 80);
+}
+function stopSelGuard() {
+  if (ctxSelGuard) { clearInterval(ctxSelGuard); ctxSelGuard = null; }
+}
+
 function closeCtx() {
   if (!ctxOpen) return;
   ctxOpen = false;
   ctxNoteId = null;
+  stopSelGuard();
+  clearNativeSelection();
   if (ctxUI) {
     ctxUI.scrimEl.classList.remove('on');
     ctxUI.menu.classList.remove('on');
@@ -752,6 +777,7 @@ function openCtx(row, id, px, py) {
   ctxRow = row;
   ctxNoteId = id;
   ctxOpen = true;
+  startSelGuard();
   const pinTxt = ctxUI.menu.querySelector('#ctxPinTxt');
   if (pinTxt) pinTxt.textContent = n.pin ? '取消置顶' : '置顶';
   row.classList.add('ctx-src');
@@ -917,14 +943,14 @@ function openCtx(row, id, px, py) {
       cur.row.classList.remove('pressing');
       if (ctxOpen) return;
       // 清掉 iOS 在长按判定期间可能已经开始的文字选区，避免系统原生菜单叠上来
-      try { const s = window.getSelection(); if (s && s.rangeCount) s.removeAllRanges(); } catch (_) { }
+      clearNativeSelection();
       const ae = document.activeElement;
       if (ae && ae !== document.body && ae.blur) { try { ae.blur(); } catch (_) { } }
       suppressClick = true;
       if (navigator.vibrate) { try { navigator.vibrate(8); } catch (_) { } }
       openCtx(cur.row, cur.id);
       // 抬手后再放开 click 抑制，防止松手瞬间误触打开详情
-      const release = () => setTimeout(() => { suppressClick = false; }, 180);
+      const release = () => setTimeout(() => { suppressClick = false; clearNativeSelection(); }, 180);
       window.addEventListener('pointerup', release, { once: true, capture: true });
       window.addEventListener('pointercancel', release, { once: true, capture: true });
     }, HOLD);
@@ -941,8 +967,8 @@ function openCtx(row, id, px, py) {
   views.addEventListener('contextmenu', e => {
     const row = e.target.closest('.row');
     if (!row) return;
+    e.preventDefault(); // 卡片任意位置都拦掉系统右键/长按菜单（含标签、勾选按钮）
     if (e.target.closest('.row-act, button, input, textarea')) return;
-    e.preventDefault();
     if (ptrType !== 'mouse' || ctxOpen) return;
     cancel();
     suppressClick = true;
@@ -956,6 +982,10 @@ function openCtx(row, id, px, py) {
       const t = e.target;
       if (t && t.closest && t.closest('#list .row')) e.preventDefault();
     }, true);
+  });
+  // iPadOS 系统原生选择/取字可能绕过上面的 CSS 与事件：只要选区一出现在长按菜单打开期间，立刻清掉
+  document.addEventListener('selectionchange', () => {
+    if (ctxOpen) clearNativeSelection();
   });
 })();
 
@@ -1028,8 +1058,12 @@ $('#views').addEventListener('click', e => {
     }
     const ih = e.target.closest('.ni .imh');
     if (ih) {
-      const im = ih.parentNode.querySelector('img');
-      if (im) { viewImage(im.src); return; }
+      const box = ih.parentNode;
+      const rowEl = ih.closest('.row');
+      const note = rowEl && db.notes.find(x => x.id === rowEl.dataset.id);
+      const idx = parseInt((box && box.dataset.i) || '0', 10) || 0;
+      const src = note && note.imgs && note.imgs[idx];
+      if (src) { viewImage(src); return; }
     }
     openDetail(row.dataset.id);
   }
