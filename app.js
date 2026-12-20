@@ -951,15 +951,72 @@ function openCrop(src, onDone) {
     selEl.style.width = Math.max(1, w) + 'px';
     selEl.style.height = Math.max(1, h) + 'px';
   };
-  const layout = () => {
-    const sr = stage.getBoundingClientRect(), ir = img.getBoundingClientRect();
-    st.box = { x: ir.left - sr.left, y: ir.top - sr.top, w: ir.width, h: ir.height };
-    const w = st.box.w * 0.86, h = st.box.h * 0.86;
-    draw(st.box.x + (st.box.w - w) / 2, st.box.y + (st.box.h - h) / 2, w, h, false);
+  // 手动按「完整显示」计算图片的像素位置/大小：Safari 里 flex/grid 的 max-height:100%
+  // 遇到长图会按原始高度撑出舞台被裁掉，导致底部看不见也拖不到。
+  let lastSW = 0, lastSH = 0, relayoutRaf = 0;
+  const fitBox = () => {
+    const sr = stage.getBoundingClientRect();
+    const nw = img.naturalWidth, nh = img.naturalHeight;
+    if (!nw || !nh || sr.width < 2 || sr.height < 2) return false;
+    const sw = sr.width, sh = sr.height;
+    // 舞台四周留 20px：选区拖到图片最边缘时，四角手柄也不会被舞台裁掉
+    const pad = 20;
+    const availW = Math.max(1, sw - pad * 2), availH = Math.max(1, sh - pad * 2);
+    const scale = Math.min(availW / nw, availH / nh);
+    const w = Math.max(1, Math.min(availW, nw * scale));
+    const h = Math.max(1, Math.min(availH, nh * scale));
+    const x = Math.max(0, (sw - w) / 2);
+    const y = Math.max(0, (sh - h) / 2);
+    img.style.left = x + 'px';
+    img.style.top = y + 'px';
+    img.style.width = w + 'px';
+    img.style.height = h + 'px';
+    st.box = { x: x, y: y, w: w, h: h };
+    return true;
+  };
+  const layout = resetSel => {
+    const oldBox = st.box, oldSel = st.sel;
+    if (!fitBox()) return;
+    const b = st.box;
+    if (!resetSel && oldBox && oldSel && oldBox.w > 0 && oldBox.h > 0) {
+      // 旋转屏幕/尺寸变化时按比例保留已经框好的选区
+      const fx = (oldSel.x - oldBox.x) / oldBox.w;
+      const fy = (oldSel.y - oldBox.y) / oldBox.h;
+      const fw = oldSel.w / oldBox.w;
+      const fh = oldSel.h / oldBox.h;
+      draw(b.x + fx * b.w, b.y + fy * b.h, fw * b.w, fh * b.h, false);
+    } else {
+      const w = b.w * 0.86, h = b.h * 0.86;
+      draw(b.x + (b.w - w) / 2, b.y + (b.h - h) / 2, w, h, false);
+    }
     requestAnimationFrame(() => { selEl.style.transition = ''; });
   };
-  img.onload = layout;
-  if (img.complete && img.naturalWidth) layout();
+  const markStage = () => {
+    const sr = stage.getBoundingClientRect();
+    lastSW = sr.width; lastSH = sr.height;
+  };
+  const onStageResize = () => {
+    if (relayoutRaf) return;
+    relayoutRaf = requestAnimationFrame(() => {
+      relayoutRaf = 0;
+      const sr = stage.getBoundingClientRect();
+      if (!sr.width || !sr.height) return;
+      if (!img.naturalWidth) return;
+      if (Math.abs(sr.width - lastSW) < 0.5 && Math.abs(sr.height - lastSH) < 0.5) return;
+      layout(false);
+      lastSW = sr.width; lastSH = sr.height;
+    });
+  };
+  window.addEventListener('resize', onStageResize);
+  window.addEventListener('orientationchange', onStageResize);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', onStageResize);
+  const initLayout = () => {
+    layout(true);
+    markStage();
+  };
+  img.onload = initLayout;
+  img.src = src;
+  if (img.complete && img.naturalWidth) initLayout();
 
   let g = null;
   const onDown = e => {
@@ -968,7 +1025,9 @@ function openCrop(src, onDone) {
     const inSel = !!e.target.closest('.crop-sel');
     if (!inSel && !k) {
       const sr = stage.getBoundingClientRect();
-      const px = e.clientX - sr.left, py = e.clientY - sr.top;
+      // 起点也夹在图片范围内，避免从四周留白处起手把选区拉到图片外
+      const px = Math.min(Math.max(e.clientX - sr.left, st.box.x), st.box.x + st.box.w);
+      const py = Math.min(Math.max(e.clientY - sr.top, st.box.y), st.box.y + st.box.h);
       g = { mode: 'new', px: px, py: py, prev: { x: st.sel.x, y: st.sel.y, w: st.sel.w, h: st.sel.h } };
       draw(px, py, 0, 0, false);
     } else {
@@ -1025,6 +1084,10 @@ function openCrop(src, onDone) {
   stage.addEventListener('pointercancel', onUp);
 
   const closeCrop = () => {
+    window.removeEventListener('resize', onStageResize);
+    window.removeEventListener('orientationchange', onStageResize);
+    if (window.visualViewport) window.visualViewport.removeEventListener('resize', onStageResize);
+    if (relayoutRaf) { cancelAnimationFrame(relayoutRaf); relayoutRaf = 0; }
     wrap.classList.remove('on');
     setTimeout(() => { if (cropUI === wrap) cropUI = null; wrap.remove(); }, 260);
   };
@@ -1047,7 +1110,6 @@ function openCrop(src, onDone) {
   wrap.querySelector('[data-c="cancel"]').addEventListener('click', closeCrop);
   wrap.querySelector('[data-c="done"]').addEventListener('click', done);
   requestAnimationFrame(() => wrap.classList.add('on'));
-  img.src = src;
 }
 
 /* ---------- 7. 速记面板 ---------- */

@@ -566,11 +566,12 @@ input,textarea{font-family:inherit;}
 .crop-btn:active{transform:scale(.94);opacity:.65;}
 .crop-btn.strong{color:#4DA3FF;font-weight:600;}
 .crop-stage{
-  position:relative;flex:1 1 auto;display:grid;place-items:center;
-  overflow:hidden;touch-action:none;
+  position:relative;flex:1 1 auto;min-height:0;min-width:0;
+  overflow:hidden;touch-action:none;overscroll-behavior:contain;
 }
 .crop-stage img{
-  max-width:100%;max-height:100%;object-fit:contain;
+  position:absolute;left:0;top:0;max-width:none;max-height:none;object-fit:contain;
+  pointer-events:none;
   -webkit-user-select:none;user-select:none;-webkit-user-drag:none;
 }
 .crop-sel{
