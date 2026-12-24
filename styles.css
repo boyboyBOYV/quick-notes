@@ -16,7 +16,7 @@
   --navbg:rgba(249,249,251,.82);
   --text:#000000;
   --text2:rgba(60,60,67,.6);
-  --text3:rgba(60,60,67,.3);
+  --text3:rgba(60,60,67,.52);
   --sep:rgba(60,60,67,.12);
   --fill:rgba(118,118,128,.12);
   --fill2:rgba(118,118,128,.16);
@@ -34,7 +34,7 @@
     --navbg:rgba(22,22,24,.8);
     --text:#FFFFFF;
     --text2:rgba(235,235,245,.6);
-    --text3:rgba(235,235,245,.3);
+    --text3:rgba(235,235,245,.52);
     --sep:rgba(84,84,88,.5);
     --fill:rgba(118,118,128,.24);
     --fill2:rgba(118,118,128,.32);
@@ -970,4 +970,38 @@ input,textarea{font-family:inherit;}
     box-shadow:0 20px 54px -14px rgba(0,0,0,.85),0 0 0 .5px rgba(255,255,255,.12),0 2px 8px rgba(0,0,0,.4);
   }
   .row.ctx-src .note{box-shadow:0 20px 46px -16px rgba(0,0,0,.85),0 0 0 .5px var(--sep);}
+}
+
+/* ===== v2 暗黑渐隐、标签筛选、多图查看器、撤销按钮 ===== */
+@media (prefers-color-scheme: dark) {
+  .nt.clamp::after {
+    background: linear-gradient(to bottom, rgba(28, 28, 30, 0), var(--card)) !important;
+  }
+}
+:focus-visible { outline: 2px solid var(--accent, #007AFF); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+.viewer-close {
+  position: fixed; top: max(18px, env(safe-area-inset-top)); right: 18px; z-index: 3;
+  width: 38px; height: 38px; border-radius: 50%; border: 0;
+  background: rgba(0, 0, 0, .55); color: #fff; font-size: 24px; line-height: 1; cursor: pointer;
+}
+.viewer-nav {
+  position: fixed; top: 50%; transform: translateY(-50%); z-index: 3;
+  width: 42px; height: 42px; border-radius: 50%; border: 0;
+  background: rgba(0, 0, 0, .48); color: #fff; font-size: 26px; line-height: 1; cursor: pointer;
+}
+.viewer-nav.prev { left: 16px; }
+.viewer-nav.next { right: 16px; }
+.tag-pill {
+  display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 550; background: rgba(0, 122, 255, .10); color: var(--accent, #007AFF);
+  margin-right: 5px; cursor: pointer; border: 0;
+}
+.tag-pill.on { background: var(--accent, #007AFF); color: #fff; }
+.note-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.toast-undo {
+  margin-left: 10px; padding: 2px 9px; border-radius: 999px; border: 1px solid rgba(255,255,255,.45);
+  background: rgba(255,255,255,.18); color: #fff; font-size: 12.5px; font-weight: 600; cursor: pointer;
 }

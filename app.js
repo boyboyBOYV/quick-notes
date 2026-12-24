@@ -67,6 +67,45 @@ function mdInline(raw) {
   return s.replace(new RegExp(MD_M + '(\\d+)' + MD_M, 'g'), (m, n) => hold[+n] || '');
 }
 
+function safeImgSrc(s) {
+  const str = String(s || '').trim();
+  if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(str)) return str;
+  if (/^https?:\/\/[^\s"'<>()]+$/i.test(str)) return str;
+  return '';
+}
+function extractTags(text) {
+  const out = [];
+  const seen = new Set();
+  const re = /(?:^|[^A-Za-z0-9_/:\-?&#])#([\u4e00-\u9fa5A-Za-z0-9_]{1,20})/g;
+  let m;
+  while ((m = re.exec(String(text || '')))) {
+    const t = m[1];
+    if (!seen.has(t)) { seen.add(t); out.push(t); }
+  }
+  return out;
+}
+function genSpaceCode() {
+  const chars = 'abcdefghijkmnpqrstuvwxyz23456789';
+  let out = '';
+  try {
+    const buf = new Uint8Array(16);
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length; i++) out += chars[buf[i] % chars.length];
+  } catch (_) {
+    for (let j = 0; j < 16; j++) out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+const _mdCache = new Map();
+function mdToHtmlCached(note) {
+  if (!note || !note.text) return '';
+  const key = (note.id || '') + '|' + (note.u || note.c || 0) + '|' + note.text.length;
+  if (_mdCache.has(key)) return _mdCache.get(key);
+  const html = mdToHtml(note.text);
+  if (_mdCache.size > 400) _mdCache.clear();
+  _mdCache.set(key, html);
+  return html;
+}
 function mdToHtml(src) {
   const text = String(src == null ? '' : src).replace(/\r\n?/g, '\n').replace(/\u0001/g, '');
   const lines = text.split('\n');
@@ -238,8 +277,14 @@ function persist() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(doPersist, 120);
 }
+let _persistWarned = false;
 async function doPersist() {
-  const plain = JSON.parse(JSON.stringify(db));
+  const plain = {
+    v: db.v,
+    meta: Object.assign({}, db.meta),
+    cats: (db.cats || []).map(c => Object.assign({}, c)),
+    notes: (db.notes || []).map(n => Object.assign({}, n, { imgs: Array.isArray(n.imgs) ? n.imgs.slice() : [] }))
+  };
   try {
     const idb = await openIDB();
     if (idb) {
@@ -251,12 +296,24 @@ async function doPersist() {
       });
       return;
     }
-  } catch (e) { }
-  try { localStorage.setItem('qn.db', JSON.stringify(plain)); } catch (e) { }
+  } catch (e) {
+    console.warn('IDB persist error:', e);
+  }
+  try {
+    localStorage.setItem('qn.db', JSON.stringify(plain));
+  } catch (e) {
+    if (!_persistWarned) {
+      _persistWarned = true;
+      toast('本地存储空间不足，请清理或导出备份');
+    }
+  }
 }
+window.addEventListener('pagehide', () => {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; doPersist(); }
+});
 
 /* ---------- 2. 状态 ---------- */
-let ui = { tab: 'home', q: '', cat: 'all', showDone: false };
+let ui = { tab: 'home', q: '', cat: 'all', tag: '', showDone: false };
 let scrollPos = { home: 0, cats: 0, sync: 0 };
 let animateNext = true;
 let suppressClick = false;
@@ -303,7 +360,7 @@ function noteHTML(n, i) {
   if (imgs.length) {
     // 列表缩略图故意不用 <img>：改为 CSS 背景图。<img> 会被 iPadOS 的「实况文本 / Live Text」
     // 识别出图片里的文字并在长按时弹系统「拷贝/查询/翻译…」菜单；背景图不会成为取字目标。
-    const cssUrl = s => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/[\r\n]/g, '');
+    const cssUrl = s => { const ok = safeImgSrc(s); return ok ? ok.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '%22').replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/[\r\n]/g, '') : ''; };
     imgHTML = `<div class="ni ${imgs.length === 1 ? 'one' : ''}">` +
       imgs.map((src, idx) => `<span class="nii" role="img" aria-label="笔记图片" data-i="${idx}" style="background-image:url('${cssUrl(src)}')"><i class="imh" aria-hidden="true"></i></span>`).join('') +
       (rest > 0 ? `<div class="more">+${rest}</div>` : '') + `</div>`;
@@ -325,7 +382,8 @@ function noteHTML(n, i) {
           </button>
         </div>
       </div>
-      ${n.text ? `<div class="nt md${TBL_RE.test(n.text) ? ' md-t' : ''}">${mdToHtml(n.text)}</div>` : ''}
+      ${n.text ? `<div class="nt md${TBL_RE.test(n.text) ? ' md-t' : ''}">${mdToHtmlCached(n)}</div>` : ''}
+      ${(() => { const ts = extractTags(n.text); return ts.length ? `<div class="note-tags">${ts.map(t => `<button type="button" class="tag-pill${ui.tag === t ? ' on' : ''}" data-tag-filter="${esc(t)}">#${esc(t)}</button>`).join('')}</div>` : ''; })()}
       ${imgHTML}
     </article>
   </div>`;
@@ -353,6 +411,7 @@ function renderHome() {
 
   let list = liveNotes();
   if (ui.cat !== 'all') list = list.filter(n => n.catId === ui.cat);
+  if (ui.tag) list = list.filter(n => extractTags(n.text).indexOf(ui.tag) >= 0);
   if (ui.q.trim()) {
     const q = ui.q.trim().toLowerCase();
     list = list.filter(n => (n.text || '').toLowerCase().includes(q));
@@ -513,23 +572,25 @@ let rtState = 'off';      // off | connecting | live | down
 const CLOUD_DEFAULT = {
   url: 'https://aqvcjdhyowpycmmlxfqd.supabase.co',
   key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFxdmNqZGh5b3dweWNtbWx4ZnFkIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcwNjY3ODQsImV4cCI6MjExMjY0Mjc4NH0.9zUWEMPOw9S9vgIJQ8EA6duXrYGvAsWXfPUiOU6Cxzk',
-  space: 'qn7k2m9x4p8r3td'
+  space: ''
 };
 function cloudUrl() { return db.meta.sbUrl || CLOUD_DEFAULT.url; }
 function cloudKey() { return db.meta.sbKey || CLOUD_DEFAULT.key; }
 
 const SUPABASE_SQL = `-- 快速笔记 · 云端表结构（在 Supabase 的 SQL Editor 里整体运行一次）
 create table if not exists public.qn_notes (
-  id text primary key,
   space text not null,
+  id text not null,
   payload jsonb not null,
-  updated_at bigint not null default 0
+  updated_at bigint not null default 0,
+  primary key (space, id)
 );
 create table if not exists public.qn_cats (
-  id text primary key,
   space text not null,
+  id text not null,
   payload jsonb not null,
-  updated_at bigint not null default 0
+  updated_at bigint not null default 0,
+  primary key (space, id)
 );
 create index if not exists qn_notes_space_idx on public.qn_notes (space);
 create index if not exists qn_cats_space_idx  on public.qn_cats  (space);
@@ -623,7 +684,7 @@ function renderSync() {
       </div>
       <p class="field-label">空间码</p>
       <div class="join-row">
-        <input class="input code" id="fJoin" placeholder="${CLOUD_DEFAULT.space}" value="${esc(db.meta.code || CLOUD_DEFAULT.space)}" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <input class="input code" id="fJoin" placeholder="填写或随机生成 16 位空间码" value="${esc(db.meta.code || '')}" autocapitalize="off" autocorrect="off" spellcheck="false">
         <button class="big primary join-btn" id="btnJoin">连接</button>
       </div>
       <p class="sync-note">同一串空间码 = 同一份笔记，两台设备都填这串就会自动合并。<br>想要一份独立的空间，点下面「新建」。</p>
@@ -685,7 +746,7 @@ function toggleDone(id) {
   if (!n) return;
   n.done = !n.done;
   n.u = Date.now();
-  if (n.done) { n.cd = n.u; ui.showDone = false; } else { n.cd = 0; }
+  if (n.done) { n.cd = n.u; } else { n.cd = 0; }
   persist();
   renderHome();
   renderCats();
@@ -806,7 +867,19 @@ function closeViewer() {
     V.s = 1; V.x = 0; V.y = 0;
   }, 300);
 }
-function viewImage(src) { openViewer(src); }
+let _vList = [], _vIdx = 0;
+function viewGallery(list, idx) {
+  _vList = (list || []).map(safeImgSrc).filter(Boolean);
+  if (!_vList.length) return;
+  _vIdx = Math.max(0, Math.min(_vList.length - 1, idx || 0));
+  const p = $('#viewerPrev'), nx = $('#viewerNext');
+  if (p) p.hidden = _vList.length < 2;
+  if (nx) nx.hidden = _vList.length < 2;
+  viewImage(_vList[_vIdx]);
+}
+function viewImage(src) {
+  src = safeImgSrc(src);
+  if (!src) return; openViewer(src); }
 
 viewerEl.addEventListener('pointerdown', e => {
   if (!viewerEl.classList.contains('on')) return;
@@ -1125,7 +1198,7 @@ function openCompose(editId) {
     startedAt: editing ? editing.c : Date.now()
   };
 
-  const chips = db.cats.map(c => `<button class="chip${c.id === compose.catId ? ' on' : ''}" data-ccat="${c.id}"><i class="d" style="background:${c.c}"></i><span>${esc(c.name)}</span></button>`).join('');
+  const chips = liveCats().map(c => `<button class="chip${c.id === compose.catId ? ' on' : ''}" data-ccat="${c.id}"><i class="d" style="background:${c.c}"></i><span>${esc(c.name)}</span></button>`).join('');
 
   openSheet({
     cls: 'auto',
@@ -1228,7 +1301,7 @@ function renderComposeImgs() {
   const box = $('#cImgs');
   if (!box || !compose) return;
   box.innerHTML = compose.imgs.map((src, i) =>
-    `<div class="thumb" data-cimg="${i}"><img src="${src}" alt=""><button class="x" data-rimg="${i}" aria-label="删除">×</button></div>`
+    `<div class="thumb" data-cimg="${i}"><img src="${esc(safeImgSrc(src))}" alt=""><button class="x" data-rimg="${i}" aria-label="删除">×</button></div>`
   ).join('');
   const hint = $('#cImgHint');
   if (hint) hint.style.display = compose.imgs.length ? '' : 'none';
