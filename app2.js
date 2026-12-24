@@ -19,7 +19,7 @@ function openDetail(id) {
           </div>
           ${n.done ? `<div class="sd-edited ok">已完成 · ${fullStamp(n.cd || n.u || n.c)}</div>` : ((n.u && n.c && n.u > n.c) ? `<div class="sd-edited">更新于 ${fullStamp(n.u)}</div>` : '')}
           ${n.text ? `<div class="sd-text md">${mdToHtml(n.text)}</div>` : ''}
-          ${(n.imgs && n.imgs.length) ? `<div class="sd-imgs">${n.imgs.map((s, i) => `<img src="${s}" alt="" data-view="${i}">`).join('')}</div>` : ''}
+          ${(n.imgs && n.imgs.length) ? `<div class="sd-imgs">${n.imgs.map((s, i) => `<img src="${esc(safeImgSrc(s))}" alt="" data-view="${i}">`).join('')}</div>` : ''}
           <div class="sd-acts">
             <button class="act${n.done ? '' : ' go'}" id="dDone">${n.done ? '取消完成' : '标记完成'}</button>
             <button class="act" id="dMove">改分类</button>
@@ -41,16 +41,42 @@ function openDetail(id) {
     closeSheet();
     setTimeout(() => delNote(id), 200);
   });
-  $$('#sheetBody [data-view]').forEach(img => img.addEventListener('click', () => viewImage(img.src)));
+  $$('#sheetBody [data-view]').forEach(img => img.addEventListener('click', () => viewGallery(n.imgs || [], Number(img.dataset.view) || 0)));
 }
 
 function delNote(id) {
   const n = db.notes.find(x => x.id === id);
   if (!n) return;
+  const prevDel = !!n.del;
+  const prevU = n.u;
   n.del = true; n.u = Date.now();
+  let undone = false;
   persist(); renderHome(); renderCats();
-  toast('已删除');
-  scheduleSync();
+  const tEl = $('#toast');
+  if (tEl) {
+    tEl.innerHTML = '已删除 <button type="button" class="toast-undo" id="toastUndoBtn">撤销</button>';
+    tEl.style.pointerEvents = 'auto';
+    tEl.classList.add('on');
+    const ub = $('#toastUndoBtn');
+    if (ub) ub.addEventListener('click', () => {
+      undone = true;
+      n.del = prevDel; n.u = prevU || Date.now();
+      persist(); renderHome(); renderCats();
+      tEl.classList.remove('on');
+      tEl.style.pointerEvents = 'none';
+      toast('已恢复笔记');
+    });
+    setTimeout(() => {
+      if (!undone) {
+        tEl.classList.remove('on');
+        tEl.style.pointerEvents = 'none';
+        scheduleSync();
+      }
+    }, 4000);
+  } else {
+    toast('已删除');
+    scheduleSync();
+  }
 }
 
 /* 置顶 / 取消置顶（pin 存置顶那一刻的时间戳，0 表示未置顶；u 同步更新以便跨端合并） */
@@ -71,7 +97,7 @@ function togglePin(id) {
 function openCatPicker(id) {
   const n = db.notes.find(x => x.id === id);
   if (!n) return;
-  const chips = db.cats.map(c => `<button class="chip${c.id === n.catId ? ' on' : ''}" data-pick="${c.id}"><i class="d" style="background:${c.c}"></i><span>${esc(c.name)}</span></button>`).join('');
+  const chips = liveCats().map(c => `<button class="chip${c.id === n.catId ? ' on' : ''}" data-pick="${c.id}"><i class="d" style="background:${c.c}"></i><span>${esc(c.name)}</span></button>`).join('');
   openSheet({
     cls: 'auto',
     html: `
@@ -162,7 +188,7 @@ function openCatEditor(catId) {
 
 /* ---------- 10. 同步：Supabase 云端（实时） ---------- */
 const SB_SDK_URLS = [
-  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js',
+  'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.js',
   'https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js'
 ];
@@ -218,7 +244,7 @@ function mergeDoc(a, b) {
     if (!prev) { map.set(n.id, n); return; }
     const newer = (n.u || n.c || 0) >= (prev.u || prev.c || 0) ? n : prev;
     const older = newer === n ? prev : n;
-    const imgs = (newer.imgs && newer.imgs.length) ? newer.imgs : (older.imgs || []);
+    const imgs = Array.isArray(newer.imgs) ? newer.imgs : (older.imgs || []);
     map.set(n.id, Object.assign({}, newer, { imgs }));
   };
   (a.notes || []).forEach(push);
@@ -660,13 +686,11 @@ function confirmClear() {
   });
   $('#xCancel').addEventListener('click', closeSheet);
   $('#xOk').addEventListener('click', async () => {
-    const now = Date.now();
-    db.notes.forEach(n => { n.del = true; n.u = now; });
+    db.notes = [];
     await doPersist();
     closeSheet();
     renderHome(); renderCats();
-    toast('已清空');
-    scheduleSync();
+    toast('已清空本机笔记（云端数据不受影响）');
   });
 }
 
@@ -1078,9 +1102,36 @@ $('#views').addEventListener('scroll', () => {
   if (ui.tab === 'sync') scrollPos.sync = top;
 }, { passive: true });
 
+let _qTimer = null;
 $('#q').addEventListener('input', e => {
-  ui.q = e.target.value;
-  renderHome();
+  const val = e.target.value;
+  clearTimeout(_qTimer);
+  _qTimer = setTimeout(() => { ui.q = val; renderHome(); }, 160);
+});
+document.addEventListener('click', e => {
+  const tp = e.target.closest('[data-tag-filter]');
+  if (tp) {
+    e.stopPropagation();
+    const tag = tp.dataset.tagFilter;
+    ui.tag = ui.tag === tag ? '' : tag;
+    renderHome();
+    if (ui.tag) toast('筛选标签 #' + ui.tag);
+    return;
+  }
+  if (e.target.id === 'viewerClose') { e.stopPropagation(); closeViewer(); return; }
+  if (e.target.id === 'viewerPrev') { e.stopPropagation(); if (_vList.length > 1) { _vIdx = (_vIdx - 1 + _vList.length) % _vList.length; viewImage(_vList[_vIdx]); } return; }
+  if (e.target.id === 'viewerNext') { e.stopPropagation(); if (_vList.length > 1) { _vIdx = (_vIdx + 1) % _vList.length; viewImage(_vList[_vIdx]); } return; }
+});
+document.addEventListener('keydown', e => {
+  const mod = e.ctrlKey || e.metaKey;
+  const tag = (e.target && e.target.tagName) || '';
+  const typing = tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable);
+  if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); openCompose(); return; }
+  if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); const qEl = $('#q'); if (qEl) qEl.focus(); return; }
+  if (e.key === '/' && !typing && !document.querySelector('.sheet.on')) { e.preventDefault(); const qEl = $('#q'); if (qEl) qEl.focus(); return; }
+  if (mod && e.key === 'Enter' && $('#cSave') && document.querySelector('#cText')) { e.preventDefault(); $('#cSave').click(); return; }
+  if (e.key === 'ArrowLeft' && viewerEl.classList.contains('on') && _vList.length > 1) { _vIdx = (_vIdx - 1 + _vList.length) % _vList.length; viewImage(_vList[_vIdx]); return; }
+  if (e.key === 'ArrowRight' && viewerEl.classList.contains('on') && _vList.length > 1) { _vIdx = (_vIdx + 1) % _vList.length; viewImage(_vList[_vIdx]); return; }
 });
 
 $('#fab').addEventListener('click', () => openCompose());
