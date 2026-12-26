@@ -84,18 +84,6 @@ function extractTags(text) {
   }
   return out;
 }
-function genSpaceCode() {
-  const chars = 'abcdefghijkmnpqrstuvwxyz23456789';
-  let out = '';
-  try {
-    const buf = new Uint8Array(16);
-    crypto.getRandomValues(buf);
-    for (let i = 0; i < buf.length; i++) out += chars[buf[i] % chars.length];
-  } catch (_) {
-    for (let j = 0; j < 16; j++) out += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return out;
-}
 const _mdCache = new Map();
 function mdToHtmlCached(note) {
   if (!note || !note.text) return '';
@@ -684,11 +672,10 @@ function renderSync() {
       </div>
       <p class="field-label">空间码</p>
       <div class="join-row">
-        <input class="input code" id="fJoin" placeholder="填写或随机生成 16 位空间码" value="${esc(db.meta.code || '')}" autocapitalize="off" autocorrect="off" spellcheck="false">
+        <input class="input code" id="fJoin" placeholder="输入你的空间码" value="${esc(db.meta.code || '')}" autocapitalize="off" autocorrect="off" spellcheck="false">
         <button class="big primary join-btn" id="btnJoin">连接</button>
       </div>
-      <p class="sync-note">同一串空间码 = 同一份笔记，两台设备都填这串就会自动合并。<br>想要一份独立的空间，点下面「新建」。</p>
-      <button class="big ghost" id="btnNewSpace">新建一个空间码</button>
+      <p class="sync-note">同一串空间码 = 同一份笔记，两台设备都填这串就会自动合并。</p>
       <button class="big ghost" id="btnSetup" style="margin-top:10px">高级设置（用自己的 Supabase）</button>
     </div>`;
 

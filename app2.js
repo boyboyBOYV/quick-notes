@@ -221,13 +221,6 @@ async function ensureSDK() {
   return false;
 }
 
-function newSpace() {
-  const A = 'abcdefghijkmnpqrstuvwxyz23456789';
-  let s = '';
-  for (let i = 0; i < 14; i++) s += A[Math.floor(Math.random() * A.length)];
-  return 'qn' + s;
-}
-
 function snapshot() {
   return {
     v: 2,
@@ -278,6 +271,7 @@ async function connectCloud(silent) {
   }
   try {
     sb = window.supabase.createClient(cloudUrl(), cloudKey(), {
+      global: { headers: { 'x-space-code': db.meta.code } },
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
     });
   } catch (e) {
@@ -497,17 +491,6 @@ function bindSyncEvents() {
   if (q('btnSetup')) q('btnSetup').addEventListener('click', openConnectSheet);
   if (q('btnJoin')) q('btnJoin').addEventListener('click', joinWithCode);
   if (q('fJoin')) q('fJoin').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); joinWithCode(); } });
-  if (q('btnNewSpace')) q('btnNewSpace').addEventListener('click', async () => {
-    db.meta.code = newSpace();
-    db.meta.on = true;
-    await doPersist();
-    renderSync();
-    const f = $('#fJoin');
-    if (f) f.value = db.meta.code;
-    await connectCloud(false);
-    renderSync();
-    toast('新空间已建好，把这串码填到另一台设备');
-  });
 
   const sw = q('swAuto');
   if (sw) sw.addEventListener('change', () => {
