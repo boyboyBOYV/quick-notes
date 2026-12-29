@@ -67,18 +67,135 @@ function mdInline(raw) {
   return s.replace(new RegExp(MD_M + '(\\d+)' + MD_M, 'g'), (m, n) => hold[+n] || '');
 }
 
+function safeColor(c) {
+  const s = String(c || '').trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(s) ? s : '#8E8E93';
+}
+function rowTime(x, isCat) {
+  if (!x) return 0;
+  return isCat ? (Number(x.u) || 0) : (Number(x.u) || Number(x.c) || 0);
+}
+function isDataImg(s) {
+  return typeof s === 'string' && /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(s.trim());
+}
+function isSbImg(s) {
+  return typeof s === 'string' && s.startsWith('sb:');
+}
+function sbImgPath(s) {
+  if (!isSbImg(s)) return '';
+  const p = s.slice(3).trim();
+  if (!p || p.includes('..') || p.startsWith('/')) return '';
+  return /^[a-z0-9]{4,32}\/[A-Za-z0-9._-]+$/i.test(p) ? p : '';
+}
+function cssEscUrl(s) {
+  return String(s || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '%22').replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/[\r\n]/g, '');
+}
+function shortHash(str) {
+  let h = 0x811c9dc5;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+function dataUrlToBlob(dataUrl) {
+  const m = String(dataUrl || '').match(/^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([\s\S]+)$/i);
+  if (!m) return null;
+  let mime = m[1].toLowerCase();
+  if (mime === 'image/jpg') mime = 'image/jpeg';
+  const b64 = m[2].replace(/\s+/g, '');
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const extMap = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
+  return { blob: new Blob([bytes], { type: mime }), mime, ext: extMap[mime] || 'jpg' };
+}
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(String(fr.result || ''));
+    fr.onerror = () => reject(fr.error || new Error('read fail'));
+    fr.readAsDataURL(blob);
+  });
+}
 function safeImgSrc(s) {
   const str = String(s || '').trim();
   if (/^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(str)) return str;
   if (/^https?:\/\/[^\s"'<>()]+$/i.test(str)) return str;
+  if (/^blob:[^\s"'<>()]+$/i.test(str)) return str;
   return '';
 }
+function sanitizeCat(c) {
+  if (!c || typeof c !== 'object') return null;
+  const id = typeof c.id === 'string' ? c.id.trim() : '';
+  if (!id || id.length > 80 || /[<>"'\s]/.test(id)) return null;
+  return Object.assign({}, c, {
+    id,
+    name: String(c.name || '').slice(0, 40),
+    c: safeColor(c.c),
+    u: Number(c.u) || 0,
+    del: !!c.del
+  });
+}
+function sanitizeNote(n) {
+  if (!n || typeof n !== 'object') return null;
+  const id = typeof n.id === 'string' ? n.id.trim() : '';
+  if (!id || id.length > 80 || /[<>"'\s]/.test(id)) return null;
+  const imgs = Array.isArray(n.imgs)
+    ? n.imgs.filter(s => typeof s === 'string' && (isSbImg(s) ? !!sbImgPath(s) : !!safeImgSrc(s)))
+    : [];
+  return Object.assign({}, n, {
+    id,
+    catId: typeof n.catId === 'string' ? n.catId.trim() : '',
+    imgs,
+    c: Number(n.c) || 0,
+    u: Number(n.u) || 0,
+    pin: Number(n.pin) || 0,
+    cd: Number(n.cd) || 0,
+    del: !!n.del,
+    done: !!n.done
+  });
+}
 function extractTags(text) {
+  const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+  const kept = [];
+  let fence = '';
+  for (const line of lines) {
+    const fm = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (fm) {
+      if (!fence) fence = fm[1].charAt(0).repeat(fm[1].length);
+      else if (line.trim().startsWith(fence)) fence = '';
+      continue;
+    }
+    if (!fence) kept.push(line);
+  }
+  const stripInline = line => {
+    let out = '';
+    for (let i = 0; i < line.length; ) {
+      if (line[i] !== '`') { out += line[i++]; continue; }
+      let j = i;
+      while (j < line.length && line[j] === '`') j++;
+      const ticks = j - i;
+      let k = j, found = -1;
+      while (k < line.length) {
+        if (line[k] !== '`') { k++; continue; }
+        let m = k;
+        while (m < line.length && line[m] === '`') m++;
+        if (m - k === ticks) { found = m; break; }
+        k = m;
+      }
+      if (found > 0) { out += ' '; i = found; }
+      else { out += line.slice(i, j); i = j; }
+    }
+    return out;
+  };
+  const stripped = kept.map(stripInline).join('\n');
   const out = [];
   const seen = new Set();
   const re = /(?:^|[^A-Za-z0-9_/:\-?&#])#([\u4e00-\u9fa5A-Za-z0-9_]{1,20})/g;
   let m;
-  while ((m = re.exec(String(text || '')))) {
+  while ((m = re.exec(stripped))) {
     const t = m[1];
     if (!seen.has(t)) { seen.add(t); out.push(t); }
   }
@@ -204,10 +321,15 @@ function mdToHtml(src) {
 let toastTimer = null;
 function toast(msg, ms) {
   const t = $('#toast');
+  if (!t) return;
   t.textContent = msg;
+  t.style.pointerEvents = 'none';
   t.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('on'), ms || 1900);
+  toastTimer = setTimeout(() => {
+    t.classList.remove('on');
+    t.style.pointerEvents = 'none';
+  }, ms || 1900);
 }
 
 /* ---------- 1. 数据层 ---------- */
@@ -232,12 +354,113 @@ function openIDB() {
   _idbPromise = new Promise((resolve) => {
     if (!window.indexedDB) return resolve(null);
     let req;
-    try { req = indexedDB.open('quicknote', 1); } catch (e) { return resolve(null); }
-    req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains('kv')) req.result.createObjectStore('kv'); };
+    try { req = indexedDB.open('quicknote', 2); } catch (e) { return resolve(null); }
+    req.onupgradeneeded = () => {
+      const idb = req.result;
+      if (!idb.objectStoreNames.contains('kv')) idb.createObjectStore('kv');
+      if (!idb.objectStoreNames.contains('imgcache')) idb.createObjectStore('imgcache');
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => resolve(null);
   });
   return _idbPromise;
+}
+
+async function imgCacheGet(key) {
+  try {
+    const idb = await openIDB();
+    if (!idb || !idb.objectStoreNames.contains('imgcache')) return null;
+    return await new Promise((res, rej) => {
+      const tx = idb.transaction('imgcache', 'readonly');
+      const r = tx.objectStore('imgcache').get(key);
+      r.onsuccess = () => res(r.result || null);
+      r.onerror = () => rej(r.error);
+    });
+  } catch (e) { return null; }
+}
+async function imgCachePut(key, val) {
+  try {
+    const idb = await openIDB();
+    if (!idb || !idb.objectStoreNames.contains('imgcache')) return;
+    await new Promise((res, rej) => {
+      const tx = idb.transaction('imgcache', 'readwrite');
+      tx.objectStore('imgcache').put(val, key);
+      tx.oncomplete = res;
+      tx.onerror = () => rej(tx.error);
+    });
+  } catch (e) { }
+}
+async function imgCacheDel(key) {
+  try {
+    const idb = await openIDB();
+    if (!idb || !idb.objectStoreNames.contains('imgcache')) return;
+    await new Promise((res, rej) => {
+      const tx = idb.transaction('imgcache', 'readwrite');
+      tx.objectStore('imgcache').delete(key);
+      tx.oncomplete = res;
+      tx.onerror = () => rej(tx.error);
+    });
+  } catch (e) { }
+}
+
+const _sbObjUrls = new Map();
+const _sbInflight = new Map();
+function revokeSbUrl(path) {
+  const u = _sbObjUrls.get(path);
+  if (u) {
+    try { URL.revokeObjectURL(u); } catch (_) { }
+    _sbObjUrls.delete(path);
+  }
+}
+async function resolveSbImg(ref) {
+  if (!isSbImg(ref)) return safeImgSrc(ref);
+  const path = sbImgPath(ref);
+  if (!path) return '';
+  if (_sbObjUrls.has(path)) return _sbObjUrls.get(path);
+  if (_sbInflight.has(path)) return _sbInflight.get(path);
+  const p = (async () => {
+    try {
+      const cached = await imgCacheGet(ref);
+      if (cached) {
+        if (typeof Blob !== 'undefined' && cached instanceof Blob) {
+          const u = URL.createObjectURL(cached);
+          _sbObjUrls.set(path, u);
+          return u;
+        }
+        if (typeof cached === 'string') {
+          const ok = safeImgSrc(cached);
+          if (ok) return ok;
+        }
+      }
+      if (typeof sb !== 'undefined' && sb && navigator.onLine) {
+        const res = await sb.storage.from('qn-img').download(path);
+        if (res && !res.error && res.data) {
+          await imgCachePut(ref, res.data);
+          const u = URL.createObjectURL(res.data);
+          _sbObjUrls.set(path, u);
+          return u;
+        }
+      }
+    } catch (e) { }
+    return '';
+  })().finally(() => { _sbInflight.delete(path); });
+  _sbInflight.set(path, p);
+  return p;
+}
+function hydrateSbImages(root) {
+  const scope = root || document;
+  scope.querySelectorAll('[data-sb-src]').forEach(el => {
+    const ref = el.getAttribute('data-sb-src');
+    if (!ref) return;
+    resolveSbImg(ref).then(url => {
+      if (!url || el.getAttribute('data-sb-src') !== ref) return;
+      if (el.tagName === 'IMG') {
+        if (el.src !== url) el.src = url;
+      } else {
+        el.style.backgroundImage = `url('${cssEscUrl(url)}')`;
+      }
+    });
+  });
 }
 
 async function loadLocal() {
@@ -325,8 +548,8 @@ function noteCmp(a, b) {
 /* ---------- 3. 渲染：首页 ---------- */
 function chipHTML(id, name, color, on) {
   const n = id === 'all' ? liveNotes().length : liveNotes().filter(x => x.catId === id).length;
-  const dot = color ? `<i class="d" style="background:${color}"></i>` : '';
-  return `<button class="chip${on ? ' on' : ''}" data-chip="${id}">${dot}<span>${esc(name)}</span><span class="n">${n}</span></button>`;
+  const dot = color ? `<i class="d" style="background:${esc(safeColor(color))}"></i>` : '';
+  return `<button class="chip${on ? ' on' : ''}" data-chip="${esc(id)}">${dot}<span>${esc(name)}</span><span class="n">${n}</span></button>`;
 }
 
 /* 文本里带 Markdown 表格（含分隔行）的卡片，预览时完整展示，不做高度截断 */
@@ -348,24 +571,32 @@ function noteHTML(n, i) {
   if (imgs.length) {
     // 列表缩略图故意不用 <img>：改为 CSS 背景图。<img> 会被 iPadOS 的「实况文本 / Live Text」
     // 识别出图片里的文字并在长按时弹系统「拷贝/查询/翻译…」菜单；背景图不会成为取字目标。
-    const cssUrl = s => { const ok = safeImgSrc(s); return ok ? ok.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '%22').replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/[\r\n]/g, '') : ''; };
     imgHTML = `<div class="ni ${imgs.length === 1 ? 'one' : ''}">` +
-      imgs.map((src, idx) => `<span class="nii" role="img" aria-label="笔记图片" data-i="${idx}" style="background-image:url('${cssUrl(src)}')"><i class="imh" aria-hidden="true"></i></span>`).join('') +
+      imgs.map((src, idx) => {
+        if (isSbImg(src) && sbImgPath(src)) {
+          const cached = _sbObjUrls.get(sbImgPath(src)) || '';
+          const sty = cached ? ` style="background-image:url('${cssEscUrl(cached)}')"` : '';
+          return `<span class="nii" role="img" aria-label="笔记图片" data-i="${idx}" data-sb-src="${esc(src)}"${sty}><i class="imh" aria-hidden="true"></i></span>`;
+        }
+        const ok = safeImgSrc(src);
+        return `<span class="nii" role="img" aria-label="笔记图片" data-i="${idx}" style="background-image:url('${cssEscUrl(ok)}')"><i class="imh" aria-hidden="true"></i></span>`;
+      }).join('') +
       (rest > 0 ? `<div class="more">+${rest}</div>` : '') + `</div>`;
   }
   const cls = ['note'];
   if (imgs.length) cls.push('hasimg');
   if (n.done) cls.push('done');
   if (n.pin) cls.push('pinned');
-  return `<div class="row${animateNext ? ' a' : ''}" data-id="${n.id}" style="--i:${i}">
-    <div class="row-act"><button class="del" data-del="${n.id}">删除</button></div>
+  const nid = esc(n.id);
+  return `<div class="row${animateNext ? ' a' : ''}" data-id="${nid}" style="--i:${i}">
+    <div class="row-act"><button class="del" data-del="${nid}">删除</button></div>
     <article class="${cls.join(' ')}">
       <div class="nh">
-        <button class="tag" data-tag="${n.id}"><i style="background:${cat.c}"></i><span>${esc(cat.name)}</span></button>
+        <button class="tag" data-tag="${nid}"><i style="background:${esc(safeColor(cat.c))}"></i><span>${esc(cat.name)}</span></button>
         <div class="nh-r">
           ${n.pin ? `<span class="pin-badge" title="已置顶"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg><span>置顶</span></span>` : ''}
           <span class="tm">${shortDate(n.c)}</span>
-          <button class="ck${n.done ? ' on' : ''}" data-done="${n.id}" aria-label="${n.done ? '取消完成' : '标记完成'}">
+          <button class="ck${n.done ? ' on' : ''}" data-done="${nid}" aria-label="${n.done ? '取消完成' : '标记完成'}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 12.6l4.4 4.4L18.9 7.4"/></svg>
           </button>
         </div>
@@ -397,6 +628,17 @@ function renderHome() {
   $('#hChips').innerHTML = chipHTML('all', '全部', null, ui.cat === 'all') +
     liveCats().map(c => chipHTML(c.id, c.name, c.c, ui.cat === c.id)).join('');
 
+  const tagBar = $('#hTagBar');
+  if (tagBar) {
+    if (ui.tag) {
+      tagBar.hidden = false;
+      tagBar.innerHTML = `<button type="button" class="active-tag-chip" data-clear-tag><span>#${esc(ui.tag)}</span><i aria-hidden="true">×</i></button>`;
+    } else {
+      tagBar.hidden = true;
+      tagBar.innerHTML = '';
+    }
+  }
+
   let list = liveNotes();
   if (ui.cat !== 'all') list = list.filter(n => n.catId === ui.cat);
   if (ui.tag) list = list.filter(n => extractTags(n.text).indexOf(ui.tag) >= 0);
@@ -419,9 +661,9 @@ function renderHome() {
           <rect x="4" y="3.2" width="16" height="17.6" rx="4.2"/><path d="M8.2 8.6h7.6M8.2 12.2h5.4"/>
         </svg>
       </div>
-      <h3>${ui.q ? '没有找到相关笔记' : (ui.cat === 'all' ? '还没有笔记' : '这个分类还是空的')}</h3>
-      <p>${ui.q ? '换个关键词试试' : '点右下角的 ＋，随手记一个知识点，拍照也行'}</p>
-      ${ui.q ? '' : '<button class="go" id="emptyGo">开始记录</button>'}
+      <h3>${ui.q ? '没有找到相关笔记' : (ui.tag ? `没有包含 #${esc(ui.tag)} 的笔记` : (ui.cat === 'all' ? '还没有笔记' : '这个分类还是空的'))}</h3>
+      <p>${ui.q ? '换个关键词试试' : (ui.tag ? '点上面的标签 × 清除筛选' : '点右下角的 ＋，随手记一个知识点，拍照也行')}</p>
+      ${(ui.q || ui.tag) ? '' : '<button class="go" id="emptyGo">开始记录</button>'}
     </div>`;
   } else if (cols === 1) {
     /* 置顶的单独放最上面一组，其余仍按「今天 / 昨天 / …」分组 */
@@ -463,6 +705,7 @@ function renderHome() {
     }
     box.innerHTML = html;
     markClamps(box);
+    hydrateSbImages(box);
   } else {
     /* 桌面多列：不用 CSS column-count（Safari / iPadOS 多列会把列排歪或溢出屏幕），
        改用 flex 列 + 按高度手动分列 */
@@ -530,6 +773,7 @@ function renderHome() {
       stage.remove();
     });
     markClamps(box);
+    hydrateSbImages(box);
   }
   animateNext = false;
 }
@@ -539,8 +783,8 @@ function renderCats() {
   const rows = liveCats().map(c => {
     const n = liveNotes().filter(x => x.catId === c.id).length;
     const d = liveNotes().filter(x => x.catId === c.id && x.done).length;
-    return `<button class="cell" data-cat="${c.id}">
-      <i class="dot" style="background:${c.c}"></i>
+    return `<button class="cell" data-cat="${esc(c.id)}">
+      <i class="dot" style="background:${esc(safeColor(c.c))}"></i>
       <span class="cname">${esc(c.name)}</span>
       <span class="cnt">${n}${d ? `<em>${d} 已完成</em>` : ''}</span>
       <span class="chev">›</span>
@@ -587,15 +831,39 @@ alter table public.qn_notes enable row level security;
 alter table public.qn_cats  enable row level security;
 drop policy if exists qn_notes_all on public.qn_notes;
 drop policy if exists qn_cats_all  on public.qn_cats;
-create policy qn_notes_all on public.qn_notes for all to anon using (true) with check (true);
-create policy qn_cats_all  on public.qn_cats  for all to anon using (true) with check (true);
+drop policy if exists qn_notes_space on public.qn_notes;
+drop policy if exists qn_cats_space  on public.qn_cats;
 
-do $$ begin
-  alter publication supabase_realtime add table public.qn_notes;
-exception when duplicate_object then null; end $$;
-do $$ begin
-  alter publication supabase_realtime add table public.qn_cats;
-exception when duplicate_object then null; end $$;`;
+create policy qn_notes_space on public.qn_notes for all to anon
+  using (space = (select nullif((current_setting('request.headers', true)::jsonb ->> 'x-space-code'), '')))
+  with check (space = (select nullif((current_setting('request.headers', true)::jsonb ->> 'x-space-code'), '')));
+
+create policy qn_cats_space on public.qn_cats for all to anon
+  using (space = (select nullif((current_setting('request.headers', true)::jsonb ->> 'x-space-code'), '')))
+  with check (space = (select nullif((current_setting('request.headers', true)::jsonb ->> 'x-space-code'), '')));
+
+-- 私有图片桶 qn-img（5MB，仅允许 jpeg/png/webp）
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('qn-img', 'qn-img', false, 5242880, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update set
+  public = false,
+  file_size_limit = 5242880,
+  allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp'];
+
+drop policy if exists qn_img_space_select on storage.objects;
+drop policy if exists qn_img_space_insert on storage.objects;
+drop policy if exists qn_img_space_update on storage.objects;
+drop policy if exists qn_img_space_delete on storage.objects;
+
+create policy qn_img_space_select on storage.objects for select to anon
+  using (bucket_id = 'qn-img' and (storage.foldername(name))[1] = (select nullif((current_setting('request.headers', true)::jsonb ->> 'x-space-code'), '')));
+create policy qn_img_space_insert on storage.objects for insert to anon
+  with check (bucket_id = 'qn-img' and (storage.foldername(name))[1] = (select nullif((current_setting('request.headers', true)::jsonb ->> 'x-space-code'), '')));
+create policy qn_img_space_update on storage.objects for update to anon
+  using (bucket_id = 'qn-img' and (storage.foldername(name))[1] = (select nullif((current_setting('request.headers', true)::jsonb ->> 'x-space-code'), '')))
+  with check (bucket_id = 'qn-img' and (storage.foldername(name))[1] = (select nullif((current_setting('request.headers', true)::jsonb ->> 'x-space-code'), '')));
+create policy qn_img_space_delete on storage.objects for delete to anon
+  using (bucket_id = 'qn-img' and (storage.foldername(name))[1] = (select nullif((current_setting('request.headers', true)::jsonb ->> 'x-space-code'), '')));`;
 
 function syncReady() { return !!(cloudUrl() && cloudKey() && db.meta.code && db.meta.on !== false); }
 
@@ -731,9 +999,10 @@ function updateSyncStatus() {
 function toggleDone(id) {
   const n = db.notes.find(x => x.id === id && !x.del);
   if (!n) return;
+  const now = Math.max(Date.now(), rowTime(n, false) + 1);
   n.done = !n.done;
-  n.u = Date.now();
-  if (n.done) { n.cd = n.u; } else { n.cd = 0; }
+  n.u = now;
+  n.cd = n.done ? now : 0;
   persist();
   renderHome();
   renderCats();
@@ -760,6 +1029,12 @@ function closeSheet() {
   if (!sheetEl.classList.contains('on')) return;
   sheetEl.classList.remove('on');
   scrim.classList.remove('on');
+  const appEl = $('#app');
+  if (appEl) {
+    appEl.style.height = '';
+    appEl.style.transform = '';
+  }
+  document.body.classList.remove('kb');
   const cb = sheetEl._onClose;
   sheetEl._onClose = null;
   setTimeout(() => {
@@ -767,12 +1042,17 @@ function closeSheet() {
       sheetBody.innerHTML = '';
       sheetEl.className = 'sheet';
     }
+    if (window.__qnMaybeApplyUpdate) window.__qnMaybeApplyUpdate();
   }, 460);
   if (cb) cb();
 }
 scrim.addEventListener('click', closeSheet);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { closeSheet(); closeViewer(); }
+  if (e.key !== 'Escape') return;
+  if (cropCloseFn) { cropCloseFn(); return; }
+  if (typeof ctxOpen !== 'undefined' && ctxOpen) { closeCtx(); return; }
+  if (viewerEl.classList.contains('on')) { closeViewer(); return; }
+  closeSheet();
 });
 
 /* 下拉关闭 */
@@ -854,22 +1134,44 @@ function closeViewer() {
     V.s = 1; V.x = 0; V.y = 0;
   }, 300);
 }
-let _vList = [], _vIdx = 0;
-function viewGallery(list, idx) {
-  _vList = (list || []).map(safeImgSrc).filter(Boolean);
+let _vList = [], _vIdx = 0, _vReqId = 0;
+function showViewerAt(idx) {
   if (!_vList.length) return;
   _vIdx = Math.max(0, Math.min(_vList.length - 1, idx || 0));
   const p = $('#viewerPrev'), nx = $('#viewerNext');
   if (p) p.hidden = _vList.length < 2;
   if (nx) nx.hidden = _vList.length < 2;
-  viewImage(_vList[_vIdx]);
+  const raw = _vList[_vIdx];
+  const reqId = ++_vReqId;
+  if (isSbImg(raw)) {
+    const cached = _sbObjUrls.get(sbImgPath(raw));
+    if (cached) { openViewer(cached); return; }
+    openViewer(BLANK);
+    resolveSbImg(raw).then(u => {
+      if (reqId !== _vReqId || !viewerEl.classList.contains('on')) return;
+      if (u) openViewer(u);
+      else toast('图片加载失败');
+    });
+    return;
+  }
+  const ok = safeImgSrc(raw);
+  if (ok) openViewer(ok);
+}
+function viewGallery(list, idx) {
+  _vList = (list || []).filter(s => typeof s === 'string' && (isSbImg(s) ? !!sbImgPath(s) : !!safeImgSrc(s)));
+  if (!_vList.length) return;
+  showViewerAt(idx || 0);
 }
 function viewImage(src) {
-  src = safeImgSrc(src);
-  if (!src) return; openViewer(src); }
+  if (typeof src !== 'string') return;
+  if (!(isSbImg(src) ? !!sbImgPath(src) : !!safeImgSrc(src))) return;
+  _vList = [src];
+  showViewerAt(0);
+}
 
 viewerEl.addEventListener('pointerdown', e => {
   if (!viewerEl.classList.contains('on')) return;
+  if (e.target.closest('button')) return;
   V.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (V.ptrs.size === 1) {
     V.moved = 0;
@@ -972,6 +1274,7 @@ window.addEventListener('resize', () => {
 
 /* ---------- 6.5 框选裁剪 ---------- */
 let cropUI = null;
+let cropCloseFn = null;
 function openCrop(src, onDone) {
   if (cropUI) return;
   const wrap = document.createElement('div');
@@ -1075,8 +1378,17 @@ function openCrop(src, onDone) {
     markStage();
   };
   img.onload = initLayout;
-  img.src = src;
-  if (img.complete && img.naturalWidth) initLayout();
+  if (isSbImg(src)) {
+    resolveSbImg(src).then(url => {
+      if (cropUI !== wrap) return;
+      if (!url) { toast('图片未加载，无法裁剪'); closeCrop(); return; }
+      img.src = url;
+      if (img.complete && img.naturalWidth) initLayout();
+    });
+  } else {
+    img.src = safeImgSrc(src) || '';
+    if (img.complete && img.naturalWidth) initLayout();
+  }
 
   let g = null;
   const onDown = e => {
@@ -1148,9 +1460,15 @@ function openCrop(src, onDone) {
     window.removeEventListener('orientationchange', onStageResize);
     if (window.visualViewport) window.visualViewport.removeEventListener('resize', onStageResize);
     if (relayoutRaf) { cancelAnimationFrame(relayoutRaf); relayoutRaf = 0; }
+    if (cropCloseFn === closeCrop) cropCloseFn = null;
     wrap.classList.remove('on');
-    setTimeout(() => { if (cropUI === wrap) cropUI = null; wrap.remove(); }, 260);
+    setTimeout(() => {
+      if (cropUI === wrap) cropUI = null;
+      wrap.remove();
+      if (window.__qnMaybeApplyUpdate) window.__qnMaybeApplyUpdate();
+    }, 260);
   };
+  cropCloseFn = closeCrop;
   const done = () => {
     if (!st.box || !st.sel) { closeCrop(); return; }
     const b = st.box, s = st.sel;
@@ -1161,9 +1479,14 @@ function openCrop(src, onDone) {
     const sh = Math.max(1, Math.min(nh - sy, Math.round(s.h / b.h * nh)));
     const cv = document.createElement('canvas');
     cv.width = sw; cv.height = sh;
-    cv.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
     let out = src;
-    try { out = canvasToDataURL(cv, sh >= sw * 1.6); } catch (_) { }
+    try {
+      cv.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      out = canvasToDataURL(cv, sh >= sw * 1.6);
+    } catch (_) {
+    } finally {
+      cv.width = 0; cv.height = 0;
+    }
     closeCrop();
     if (onDone) onDone(out);
   };
@@ -1175,17 +1498,32 @@ function openCrop(src, onDone) {
 /* ---------- 7. 速记面板 ---------- */
 let compose = null;
 
+function isComposeDirty() {
+  if (!compose) return false;
+  const ta = $('#cText');
+  const curText = ta ? ta.value : compose.initText;
+  if (curText !== compose.initText) return true;
+  if (compose.imgs.length !== compose.initImgs.length) return true;
+  for (let i = 0; i < compose.imgs.length; i++) {
+    if (compose.imgs[i] !== compose.initImgs[i]) return true;
+  }
+  return false;
+}
+
 function openCompose(editId) {
   const editing = editId ? db.notes.find(n => n.id === editId) : null;
   const startCat = editing ? editing.catId : (db.meta.catLast || (db.cats[0] && db.cats[0].id) || '');
+  const initImgs = editing ? (editing.imgs || []).slice() : [];
   compose = {
     id: editing ? editing.id : null,
     catId: startCat,
-    imgs: editing ? (editing.imgs || []).slice() : [],
+    imgs: initImgs.slice(),
+    initImgs,
+    initText: editing ? (editing.text || '') : '',
     startedAt: editing ? editing.c : Date.now()
   };
 
-  const chips = liveCats().map(c => `<button class="chip${c.id === compose.catId ? ' on' : ''}" data-ccat="${c.id}"><i class="d" style="background:${c.c}"></i><span>${esc(c.name)}</span></button>`).join('');
+  const chips = liveCats().map(c => `<button class="chip${c.id === compose.catId ? ' on' : ''}" data-ccat="${esc(c.id)}"><i class="d" style="background:${esc(safeColor(c.c))}"></i><span>${esc(c.name)}</span></button>`).join('');
 
   openSheet({
     cls: 'auto',
@@ -1287,9 +1625,14 @@ function openCompose(editId) {
 function renderComposeImgs() {
   const box = $('#cImgs');
   if (!box || !compose) return;
-  box.innerHTML = compose.imgs.map((src, i) =>
-    `<div class="thumb" data-cimg="${i}"><img src="${esc(safeImgSrc(src))}" alt=""><button class="x" data-rimg="${i}" aria-label="删除">×</button></div>`
-  ).join('');
+  box.innerHTML = compose.imgs.map((src, i) => {
+    if (isSbImg(src) && sbImgPath(src)) {
+      const cached = _sbObjUrls.get(sbImgPath(src)) || BLANK;
+      return `<div class="thumb" data-cimg="${i}"><img src="${esc(cached)}" data-sb-src="${esc(src)}" alt=""><button class="x" data-rimg="${i}" aria-label="删除">×</button></div>`;
+    }
+    return `<div class="thumb" data-cimg="${i}"><img src="${esc(safeImgSrc(src))}" alt=""><button class="x" data-rimg="${i}" aria-label="删除">×</button></div>`;
+  }).join('');
+  hydrateSbImages(box);
   const hint = $('#cImgHint');
   if (hint) hint.style.display = compose.imgs.length ? '' : 'none';
   $$('#cImgs .x').forEach(b => b.addEventListener('click', e => {
@@ -1301,8 +1644,9 @@ function renderComposeImgs() {
     const i = +t.dataset.cimg;
     const cur = compose && compose.imgs[i];
     if (!cur) return;
+    const target = compose;
     openCrop(cur, url => {
-      if (!compose) return;
+      if (compose !== target) return;
       compose.imgs[i] = url;
       renderComposeImgs();
       toast('照片已裁剪');
@@ -1312,18 +1656,21 @@ function renderComposeImgs() {
 
 const MAX_IMGS = 12;
 async function addImages(files) {
-  if (!compose) return;
-  const room = MAX_IMGS - compose.imgs.length;
+  const target = compose;
+  if (!target) return;
+  const room = MAX_IMGS - target.imgs.length;
   if (room <= 0) { toast('最多 ' + MAX_IMGS + ' 张，先删一张再加'); return; }
-  const arr = Array.from(files).filter(f => /^image\//.test(f.type)).slice(0, room);
+  const allImgs = Array.from(files).filter(f => /^image\//.test(f.type));
+  const arr = allImgs.slice(0, room);
   for (const f of arr) {
     try {
       const data = await compressImage(f);
-      compose.imgs.push(data);
+      if (compose !== target) return;
+      target.imgs.push(data);
       renderComposeImgs();
     } catch (e) { }
   }
-  if (Array.from(files).filter(f => /^image\//.test(f.type)).length > room) toast('已达上限 ' + MAX_IMGS + ' 张');
+  if (allImgs.length > room) toast('已达上限 ' + MAX_IMGS + ' 张');
 }
 
 $('#fileCam').addEventListener('change', async e => { await addImages(e.target.files); e.target.value = ''; });
@@ -1340,7 +1687,12 @@ function saveCompose() {
 
   if (isEdit) {
     const n = db.notes.find(x => x.id === compose.id);
-    if (n) { n.text = text; n.catId = savedCat; n.imgs = compose.imgs.slice(); n.u = now; }
+    if (n) {
+      n.text = text;
+      n.catId = savedCat;
+      n.imgs = compose.imgs.slice();
+      n.u = Math.max(now, rowTime(n, false) + 1);
+    }
   } else {
     const t0 = compose.startedAt || now;
     db.notes.push({ id: uid(), text, catId: savedCat, imgs: compose.imgs.slice(), c: t0, u: t0, del: false });

@@ -14,12 +14,18 @@ function openDetail(id) {
       <div class="sh-body">
         <div class="sd${n.done ? ' done' : ''}">
           <div class="sd-meta">
-            <button class="tag" id="dCat"><i style="background:${cat.c}"></i><span>${esc(cat.name)}</span></button>
+            <button class="tag" id="dCat"><i style="background:${esc(safeColor(cat.c))}"></i><span>${esc(cat.name)}</span></button>
             <span class="tm">${fullStamp(n.c)}</span>
           </div>
           ${n.done ? `<div class="sd-edited ok">已完成 · ${fullStamp(n.cd || n.u || n.c)}</div>` : ((n.u && n.c && n.u > n.c) ? `<div class="sd-edited">更新于 ${fullStamp(n.u)}</div>` : '')}
           ${n.text ? `<div class="sd-text md">${mdToHtml(n.text)}</div>` : ''}
-          ${(n.imgs && n.imgs.length) ? `<div class="sd-imgs">${n.imgs.map((s, i) => `<img src="${esc(safeImgSrc(s))}" alt="" data-view="${i}">`).join('')}</div>` : ''}
+          ${(n.imgs && n.imgs.length) ? `<div class="sd-imgs">${n.imgs.map((s, i) => {
+            if (isSbImg(s) && sbImgPath(s)) {
+              const cached = _sbObjUrls.get(sbImgPath(s)) || BLANK;
+              return `<img src="${esc(cached)}" data-sb-src="${esc(s)}" alt="" data-view="${i}">`;
+            }
+            return `<img src="${esc(safeImgSrc(s))}" alt="" data-view="${i}">`;
+          }).join('')}</div>` : ''}
           <div class="sd-acts">
             <button class="act${n.done ? '' : ' go'}" id="dDone">${n.done ? '取消完成' : '标记完成'}</button>
             <button class="act" id="dMove">改分类</button>
@@ -42,40 +48,88 @@ function openDetail(id) {
     setTimeout(() => delNote(id), 200);
   });
   $$('#sheetBody [data-view]').forEach(img => img.addEventListener('click', () => viewGallery(n.imgs || [], Number(img.dataset.view) || 0)));
+  hydrateSbImages($('#sheetBody'));
+}
+
+let undoTimer = null;
+let pendingDelFinalize = null;
+function finalizeDeleteNote(n) {
+  if (!n || !n.del) return;
+  const oldImgs = Array.isArray(n.imgs) ? n.imgs.slice() : [];
+  const oldSbRefs = oldImgs.filter(s => isSbImg(s) && sbImgPath(s));
+  const oldSbPaths = oldSbRefs.map(sbImgPath).filter(Boolean);
+  if (oldImgs.length) {
+    n.imgs = [];
+    n.u = Math.max(Date.now(), rowTime(n, false) + 1);
+    persist();
+  }
+  oldSbRefs.forEach(ref => {
+    imgCacheDel(ref);
+    revokeSbUrl(sbImgPath(ref));
+  });
+  if (oldSbPaths.length && sb && navigator.onLine) {
+    try {
+      const r = sb.storage.from('qn-img').remove(oldSbPaths);
+      if (r && r.catch) r.catch(() => { });
+    } catch (_) { }
+  }
+  scheduleSync();
 }
 
 function delNote(id) {
   const n = db.notes.find(x => x.id === id);
   if (!n) return;
+  if (undoTimer) {
+    clearTimeout(undoTimer);
+    undoTimer = null;
+  }
+  if (pendingDelFinalize) {
+    const prevFn = pendingDelFinalize;
+    pendingDelFinalize = null;
+    prevFn();
+  }
   const prevDel = !!n.del;
-  const prevU = n.u;
-  n.del = true; n.u = Date.now();
+  n.del = true;
+  n.u = Math.max(Date.now(), rowTime(n, false) + 1);
   let undone = false;
   persist(); renderHome(); renderCats();
+  const finalize = () => {
+    if (undone) return;
+    pendingDelFinalize = null;
+    finalizeDeleteNote(n);
+  };
+  pendingDelFinalize = finalize;
   const tEl = $('#toast');
   if (tEl) {
+    clearTimeout(toastTimer);
     tEl.innerHTML = '已删除 <button type="button" class="toast-undo" id="toastUndoBtn">撤销</button>';
     tEl.style.pointerEvents = 'auto';
     tEl.classList.add('on');
     const ub = $('#toastUndoBtn');
     if (ub) ub.addEventListener('click', () => {
+      if (undone) return;
       undone = true;
-      n.del = prevDel; n.u = prevU || Date.now();
+      if (undoTimer) { clearTimeout(undoTimer); undoTimer = null; }
+      pendingDelFinalize = null;
+      n.del = prevDel;
+      n.u = Math.max(Date.now(), rowTime(n, false) + 1);
       persist(); renderHome(); renderCats();
       tEl.classList.remove('on');
       tEl.style.pointerEvents = 'none';
       toast('已恢复笔记');
+      scheduleSync();
     });
-    setTimeout(() => {
+    undoTimer = setTimeout(() => {
+      undoTimer = null;
       if (!undone) {
         tEl.classList.remove('on');
         tEl.style.pointerEvents = 'none';
-        scheduleSync();
+        finalize();
       }
     }, 4000);
   } else {
     toast('已删除');
-    scheduleSync();
+    finalize();
   }
 }
 
@@ -97,7 +151,7 @@ function togglePin(id) {
 function openCatPicker(id) {
   const n = db.notes.find(x => x.id === id);
   if (!n) return;
-  const chips = liveCats().map(c => `<button class="chip${c.id === n.catId ? ' on' : ''}" data-pick="${c.id}"><i class="d" style="background:${c.c}"></i><span>${esc(c.name)}</span></button>`).join('');
+  const chips = liveCats().map(c => `<button class="chip${c.id === n.catId ? ' on' : ''}" data-pick="${esc(c.id)}"><i class="d" style="background:${esc(safeColor(c.c))}"></i><span>${esc(c.name)}</span></button>`).join('');
   openSheet({
     cls: 'auto',
     html: `
@@ -110,7 +164,8 @@ function openCatPicker(id) {
   $('#pickWrap').addEventListener('click', e => {
     const b = e.target.closest('[data-pick]');
     if (!b) return;
-    n.catId = b.dataset.pick; n.u = Date.now();
+    n.catId = b.dataset.pick;
+    n.u = Math.max(Date.now(), rowTime(n, false) + 1);
     persist(); renderHome(); renderCats();
     closeSheet();
     toast('已归到「' + catOf(n.catId).name + '」');
@@ -138,9 +193,9 @@ function openCatEditor(catId) {
         <input class="input" id="kName" maxlength="10" placeholder="比如：法律常识" value="${esc(cat.name)}">
         <p class="field-label" style="margin-top:20px">颜色</p>
         <div class="swatches" id="kColors">
-          ${COLORS.map(c => `<button class="sw${c === picked ? ' on' : ''}" data-color="${c}" style="background:${c};color:${c}">
+          ${COLORS.map(c => { const sc = esc(safeColor(c)); return `<button class="sw${c === picked ? ' on' : ''}" data-color="${sc}" style="background:${sc};color:${sc}">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="opacity:${c === picked ? 1 : 0}"><path d="M4.5 12.5l5 5 10-11"/></svg>
-          </button>`).join('')}
+          </button>`; }).join('')}
         </div>
         ${isNew ? '' : `<button class="big danger" id="kDel" style="margin-top:24px">删除这个分类</button>`}
       </div>`
@@ -162,10 +217,10 @@ function openCatEditor(catId) {
     if (!name) { toast('给分类起个名字'); return; }
     const now = Date.now();
     if (isNew) {
-      db.cats.push({ id: 'c_' + uid(), name, c: picked, u: now });
+      db.cats.push({ id: 'c_' + uid(), name, c: safeColor(picked), u: now });
     } else {
       const c = db.cats.find(x => x.id === catId);
-      c.name = name; c.c = picked; c.u = now;
+      c.name = name; c.c = safeColor(picked); c.u = Math.max(now, rowTime(c, true) + 1);
     }
     closeSheet();
     persist(); renderCats(); renderHome();
@@ -176,8 +231,8 @@ function openCatEditor(catId) {
   if (delBtn) delBtn.addEventListener('click', () => {
     if (liveCats().length <= 2) { toast('至少保留两个分类'); return; }
     const dead = db.cats.find(c => c.id === catId);
-    if (dead) { dead.del = true; dead.u = Date.now(); }
-    db.notes.forEach(n => { if (n.catId === catId && !n.del) { n.catId = ''; n.u = Date.now(); } });
+    if (dead) { dead.del = true; dead.u = Math.max(Date.now(), rowTime(dead, true) + 1); }
+    db.notes.forEach(n => { if (n.catId === catId && !n.del) { n.catId = ''; n.u = Math.max(Date.now(), rowTime(n, false) + 1); } });
     closeSheet();
     persist(); renderCats(); renderHome();
     toast('分类已删除');
@@ -233,9 +288,10 @@ function snapshot() {
 function mergeDoc(a, b) {
   const map = new Map();
   const push = n => {
+    if (!n || !n.id) return;
     const prev = map.get(n.id);
     if (!prev) { map.set(n.id, n); return; }
-    const newer = (n.u || n.c || 0) >= (prev.u || prev.c || 0) ? n : prev;
+    const newer = rowTime(n, false) >= rowTime(prev, false) ? n : prev;
     const older = newer === n ? prev : n;
     const imgs = Array.isArray(newer.imgs) ? newer.imgs : (older.imgs || []);
     map.set(n.id, Object.assign({}, newer, { imgs }));
@@ -244,18 +300,29 @@ function mergeDoc(a, b) {
   (b.notes || []).forEach(push);
 
   const cmap = new Map();
-  (a.cats || []).forEach(c => cmap.set(c.id, c));
+  (a.cats || []).forEach(c => { if (c && c.id) cmap.set(c.id, c); });
   (b.cats || []).forEach(c => {
+    if (!c || !c.id) return;
     const p = cmap.get(c.id);
-    if (!p || (c.u || 0) >= (p.u || 0)) cmap.set(c.id, c);
+    if (!p || rowTime(c, true) >= rowTime(p, true)) cmap.set(c.id, c);
   });
 
   return { v: 2, notes: Array.from(map.values()), cats: Array.from(cmap.values()), t: Date.now() };
 }
 
+function isAuthRlsError(e) {
+  if (!e) return false;
+  const code = String(e.code || '');
+  const status = Number(e.status || e.statusCode || 0);
+  const msg = String(e.message || e.hint || e.details || '');
+  return code === '42501' || status === 401 || status === 403 ||
+    /row-level security|permission denied|unauthorized|invalid space|JWT|api key/i.test(msg);
+}
+
 /* ---- 连接 ---- */
 async function probe() {
-  const r = await sb.from(T_NOTE).select('id').limit(1);
+  const space = db.meta.code;
+  const r = await sb.from(T_NOTE).select('id').eq('space', space).limit(1);
   if (r.error) throw r.error;
   return true;
 }
@@ -270,6 +337,7 @@ async function connectCloud(silent) {
     return false;
   }
   try {
+    if (sbCh && sb) { try { sb.removeChannel(sbCh); } catch (e) { } sbCh = null; }
     sb = window.supabase.createClient(cloudUrl(), cloudKey(), {
       global: { headers: { 'x-space-code': db.meta.code } },
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }
@@ -285,14 +353,25 @@ async function connectCloud(silent) {
     sb = null; syncState = 'err'; rtState = 'off'; updateSyncStatus();
     const msg = String((e && (e.message || e.hint || e.details)) || '');
     if (/does not exist|schema cache|relation|找不到/i.test(msg)) { if (!silent) toast('云端还没建表，先跑一遍建表 SQL'); }
-    else if (/JWT|api key|Invalid|invalid/i.test(msg)) { if (!silent) toast('anon key 不对，重新复制一次'); }
+    else if (isAuthRlsError(e)) { if (!silent) toast('空间码无权限或 key 不对'); }
     else if (/fetch|network|Failed/i.test(msg)) { if (!silent) toast('连不上云端，检查网络'); }
     else if (!silent) toast('连接失败：' + msg.slice(0, 36));
     return false;
   }
 
+  const syncRes = await syncNow(silent);
+  if (!syncRes || !syncRes.ok) {
+    const authErr = syncRes && isAuthRlsError(syncRes.error);
+    if (!silent || authErr) {
+      if (sbCh) { try { sb.removeChannel(sbCh); } catch (e) { } sbCh = null; }
+      sb = null;
+      syncState = 'err'; rtState = 'off'; updateSyncStatus();
+      if (!silent && authErr) toast('空间码校验失败：无权读写该空间');
+      return false;
+    }
+  }
+
   subscribeRealtime();
-  await syncNow(silent);
   retryDelay = 3000;
   return true;
 }
@@ -303,8 +382,6 @@ function subscribeRealtime() {
   rtState = 'connecting'; updateSyncStatus();
   const space = db.meta.code;
   sbCh = sb.channel('qn-' + space)
-    .on('postgres_changes', { event: '*', schema: 'public', table: T_NOTE, filter: 'space=eq.' + space }, p => onRemote('note', p.new))
-    .on('postgres_changes', { event: '*', schema: 'public', table: T_CAT, filter: 'space=eq.' + space }, p => onRemote('cat', p.new))
     .on('broadcast', { event: 'sync' }, () => onSyncSignal())
     .subscribe(st => {
       if (st === 'SUBSCRIBED') {
@@ -349,29 +426,20 @@ function scheduleRetry() {
 }
 
 /* ---- 收到别的设备的改动 ---- */
-function applyRemote(kind, p) {
-  if (!p || !p.id) return false;
-  if (kind === 'note') {
+function applyRemote(kind, raw) {
+  const isCat = kind === 'cat';
+  const p = isCat ? sanitizeCat(raw) : sanitizeNote(raw);
+  if (!p) return false;
+  if (!isCat) {
     const cur = db.notes.find(n => n.id === p.id);
     if (!cur) { db.notes.push(p); return true; }
-    if ((p.u || p.c || 0) > (cur.u || cur.c || 0)) { Object.assign(cur, p); return true; }
+    if (rowTime(p, false) > rowTime(cur, false)) { Object.assign(cur, p); return true; }
     return false;
   }
   const cur = db.cats.find(c => c.id === p.id);
   if (!cur) { db.cats.push(p); return true; }
-  if ((p.u || 0) > (cur.u || 0)) { Object.assign(cur, p); return true; }
+  if (rowTime(p, true) > rowTime(cur, true)) { Object.assign(cur, p); return true; }
   return false;
-}
-
-function onRemote(kind, row) {
-  if (!row) return;
-  if (!applyRemote(kind, row.payload)) return;
-  db.meta.last = Date.now();
-  if (ui.tab !== 'sync') syncState = 'ok';
-  persist();
-  renderHome(); renderCats();
-  updateSyncStatus();
-  toast(kind === 'note' ? '另一台设备更新了笔记' : '分类已更新', 1400);
 }
 
 /* ---- 同步流程 ---- */
@@ -383,53 +451,113 @@ function scheduleSync() {
 }
 
 async function idMap(table, space) {
-  const r = await sb.from(table).select('id,updated_at').eq('space', space);
-  if (r.error) throw r.error;
   const m = new Map();
-  (r.data || []).forEach(row => m.set(row.id, row.updated_at || 0));
+  const PAGE = 1000;
+  let from = 0;
+  while (true) {
+    const r = await sb.from(table).select('id,updated_at').eq('space', space).range(from, from + PAGE - 1);
+    if (r.error) throw r.error;
+    const rows = r.data || [];
+    rows.forEach(row => m.set(row.id, Number(row.updated_at) || 0));
+    if (rows.length < PAGE) break;
+    from += PAGE;
+  }
   return m;
 }
 
+async function uploadNoteDataImgs(space, note) {
+  if (!note || note.del || !Array.isArray(note.imgs) || !note.imgs.length) return false;
+  if (!sb || !navigator.onLine) return false;
+  let changed = false;
+  for (let idx = 0; idx < note.imgs.length; idx++) {
+    const entry = note.imgs[idx];
+    if (!isDataImg(entry)) continue;
+    const conv = dataUrlToBlob(entry);
+    if (!conv) continue;
+    const hash = shortHash(entry);
+    const remotePath = `${space}/${note.id}_${idx}_${hash}.${conv.ext}`;
+    try {
+      const up = await sb.storage.from('qn-img').upload(remotePath, conv.blob, {
+        upsert: true,
+        contentType: conv.mime
+      });
+      if (up && up.error) continue;
+      const ref = 'sb:' + remotePath;
+      await imgCachePut(ref, conv.blob);
+      if (!_sbObjUrls.has(remotePath)) {
+        try { _sbObjUrls.set(remotePath, URL.createObjectURL(conv.blob)); } catch (_) { }
+      }
+      note.imgs[idx] = ref;
+      changed = true;
+    } catch (e) {
+      // keep data: intact if offline or upload fails
+    }
+  }
+  return changed;
+}
+
 async function pushNewer(table, space, arr, remoteMap) {
-  const rows = arr
-    .filter(x => !remoteMap.has(x.id) || (x.u || x.c || 0) > (remoteMap.get(x.id) || 0))
-    .map(x => ({ id: x.id, space: space, payload: x, updated_at: x.u || x.c || 0 }));
-  if (!rows.length) return 0;
+  const isCat = table === T_CAT;
+  const toPush = [];
+  let imgMigrated = false;
+  for (const x of arr) {
+    const hasRem = remoteMap.has(x.id);
+    const remTime = hasRem ? (remoteMap.get(x.id) || 0) : 0;
+    const localTime = rowTime(x, isCat);
+    const needPush = !hasRem || localTime > remTime;
+    let migrated = false;
+    if (!isCat && !x.del && (!hasRem || localTime >= remTime) && Array.isArray(x.imgs) && x.imgs.some(isDataImg)) {
+      migrated = await uploadNoteDataImgs(space, x);
+      if (migrated) imgMigrated = true;
+    }
+    if (needPush || migrated) toPush.push(x);
+  }
+  const rows = toPush.map(x => ({
+    id: x.id,
+    space: space,
+    payload: x,
+    updated_at: rowTime(x, isCat)
+  }));
+  if (!rows.length) return { count: 0, imgMigrated };
   for (let i = 0; i < rows.length; i += 30) {
     const chunk = rows.slice(i, i + 30);
-    const r = await sb.from(table).upsert(chunk);
+    const r = await sb.from(table).upsert(chunk, { onConflict: 'space,id' });
     if (r.error) {
+      if (isAuthRlsError(r.error)) throw r.error;
       for (const row of chunk) {
-        const one = await sb.from(table).upsert(row);
+        const one = await sb.from(table).upsert(row, { onConflict: 'space,id' });
         if (one.error) throw one.error;
       }
     }
+    chunk.forEach(row => remoteMap.set(row.id, Number(row.updated_at) || 0));
   }
-  return rows.length;
+  return { count: rows.length, imgMigrated };
 }
 
 async function pullNewer(table, space, remoteMap, kind) {
+  const isCat = kind === 'cat';
   const localMap = new Map();
-  (kind === 'note' ? db.notes : db.cats).forEach(x => localMap.set(x.id, x.u || x.c || 0));
+  (isCat ? db.cats : db.notes).forEach(x => localMap.set(x.id, rowTime(x, isCat)));
   const ids = [];
-  remoteMap.forEach((ut, id) => { if ((ut || 0) > (localMap.get(id) || 0)) ids.push(id); });
+  remoteMap.forEach((ut, id) => {
+    if (!localMap.has(id) || (Number(ut) || 0) > localMap.get(id)) ids.push(id);
+  });
   if (!ids.length) return 0;
   let changed = 0;
-  for (let i = 0; i < ids.length; i += 100) {
-    const part = ids.slice(i, i + 100);
-    const r = await sb.from(table).select('id,payload').in('id', part);
+  for (let i = 0; i < ids.length; i += 15) {
+    const part = ids.slice(i, i + 15);
+    const r = await sb.from(table).select('id,payload').eq('space', space).in('id', part);
     if (r.error) throw r.error;
     (r.data || []).forEach(row => { if (applyRemote(kind, row.payload)) changed++; });
   }
-  if (changed) await doPersist();
   return changed;
 }
 
 async function syncNow(silent) {
-  if (!syncReady()) { if (!silent) toast('先在同步页填一个空间码'); return; }
-  if (!sb) { const ok = await connectCloud(silent); if (!ok) return; }
-  if (!db.meta.code) { if (!silent) toast('缺少空间码'); return; }
-  if (syncing) { syncAgain = true; return; }
+  if (!syncReady()) { if (!silent) toast('先在同步页填一个空间码'); return { ok: false }; }
+  if (!sb) { const ok = await connectCloud(silent); return { ok }; }
+  if (!db.meta.code) { if (!silent) toast('缺少空间码'); return { ok: false }; }
+  if (syncing) { syncAgain = true; return { ok: true, busy: true }; }
 
   syncing = true;
   if (!silent) { syncState = 'busy'; updateSyncStatus(); }
@@ -437,23 +565,27 @@ async function syncNow(silent) {
     const space = db.meta.code;
     const mN = await idMap(T_NOTE, space);
     const mC = await idMap(T_CAT, space);
-    const pushed = (await pushNewer(T_NOTE, space, db.notes, mN)) + (await pushNewer(T_CAT, space, db.cats, mC));
+    const pN = await pushNewer(T_NOTE, space, db.notes, mN);
+    const pC = await pushNewer(T_CAT, space, db.cats, mC);
+    const pushed = pN.count + pC.count;
     if (pushed > 0) sendSyncSignal();
 
-    const c1 = await pullNewer(T_NOTE, space, await idMap(T_NOTE, space), 'note');
-    const c2 = await pullNewer(T_CAT, space, await idMap(T_CAT, space), 'cat');
+    const c1 = await pullNewer(T_NOTE, space, mN, 'note');
+    const c2 = await pullNewer(T_CAT, space, mC, 'cat');
 
     db.meta.last = Date.now();
     syncState = 'ok';
     await doPersist();
-    if (c1 || c2) { renderHome(); renderCats(); }
+    if (c1 || c2 || pN.imgMigrated) { renderHome(); renderCats(); }
     updateSyncStatus();
     if (ui.tab === 'sync') renderSync();
-    if (!silent) toast('已同步 · 云端 ' + (await idMap(T_NOTE, space)).size + ' 条');
+    if (!silent) toast('已同步 · 云端 ' + mN.size + ' 条');
+    return { ok: true };
   } catch (e) {
     syncState = 'err';
     updateSyncStatus();
     if (!silent) toast('同步失败：' + String((e && e.message) || '网络问题').slice(0, 36));
+    return { ok: false, error: e };
   } finally {
     syncing = false;
     if (syncAgain) { syncAgain = false; setTimeout(() => syncNow(true), 300); }
@@ -468,6 +600,7 @@ async function joinWithCode() {
   if (!el) return;
   const code = normCode(el.value);
   if (!/^[a-z0-9]{4,32}$/.test(code)) { toast('空间码是 4–32 位字母或数字'); return; }
+  const prev = { code: db.meta.code || '', on: db.meta.on !== false };
   db.meta.code = code;
   db.meta.on = true;
   await doPersist();
@@ -476,6 +609,12 @@ async function joinWithCode() {
   const ok = await connectCloud(false);
   if (ok) { renderSync(); toast('云端已连接'); }
   else {
+    db.meta.code = prev.code;
+    db.meta.on = prev.on;
+    await doPersist();
+    if (db.meta.code && db.meta.on !== false) {
+      connectCloud(true);
+    }
     const b = $('#btnJoin');
     if (b) { b.textContent = '连接'; b.style.opacity = ''; }
     updateSyncStatus();
@@ -580,6 +719,9 @@ function openConnectSheet() {
       db.meta.code = prev.code || '';
       db.meta.on = prev.on !== false;
       await doPersist();
+      if (db.meta.code && db.meta.on !== false) {
+        connectCloud(true);
+      }
       btn.textContent = '连接'; btn.style.opacity = '';
       updateSyncStatus();
     }
@@ -612,8 +754,38 @@ function confirmLeave() {
 }
 
 /* 导出 / 导入 / 清空 */
+async function resolveSbToDataUrl(ref) {
+  const path = sbImgPath(ref);
+  if (!path) return ref;
+  try {
+    const cached = await imgCacheGet(ref);
+    if (cached) {
+      if (typeof Blob !== 'undefined' && cached instanceof Blob) return await blobToDataUrl(cached);
+      if (typeof cached === 'string' && isDataImg(cached)) return cached;
+    }
+    if (sb && navigator.onLine) {
+      const res = await sb.storage.from('qn-img').download(path);
+      if (res && !res.error && res.data) {
+        await imgCachePut(ref, res.data);
+        return await blobToDataUrl(res.data);
+      }
+    }
+  } catch (e) { }
+  return ref;
+}
+
 async function exportData() {
   const doc = snapshot();
+  const hasSb = (doc.notes || []).some(n => Array.isArray(n.imgs) && n.imgs.some(isSbImg));
+  if (hasSb) {
+    toast('正在打包图片…', 3000);
+    for (const n of doc.notes) {
+      if (!Array.isArray(n.imgs) || !n.imgs.length) continue;
+      for (let i = 0; i < n.imgs.length; i++) {
+        if (isSbImg(n.imgs[i])) n.imgs[i] = await resolveSbToDataUrl(n.imgs[i]);
+      }
+    }
+  }
   const txt = JSON.stringify(doc);
   const name = '快速笔记备份_' + new Date().toISOString().slice(0, 10) + '.json';
   try {
@@ -645,12 +817,17 @@ $('#fileImport').addEventListener('change', async e => {
     const txt = await f.text();
     const doc = JSON.parse(txt);
     if (!doc || !Array.isArray(doc.notes)) throw new Error('bad');
-    const merged = mergeDoc(snapshot(), doc);
+    const cleanDoc = {
+      v: doc.v || 2,
+      notes: doc.notes.map(sanitizeNote).filter(Boolean),
+      cats: Array.isArray(doc.cats) ? doc.cats.map(sanitizeCat).filter(Boolean) : []
+    };
+    const merged = mergeDoc(snapshot(), cleanDoc);
     db.notes = merged.notes;
     if (merged.cats && merged.cats.length) db.cats = merged.cats;
     await doPersist();
     renderHome(); renderCats();
-    toast('已导入并合并 ' + (doc.notes || []).length + ' 条');
+    toast('已导入并合并 ' + cleanDoc.notes.length + ' 条');
     if (syncReady()) syncNow(true);
   } catch (err) {
     toast('文件格式不对');
@@ -719,11 +896,15 @@ async function compressImage(file) {
   h = Math.max(1, Math.round(h * s));
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
-  const ctx = cv.getContext('2d');
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, w, h);
-  ctx.drawImage(img, 0, 0, w, h);
-  return canvasToDataURL(cv, longPic);
+  try {
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    return canvasToDataURL(cv, longPic);
+  } finally {
+    cv.width = 0; cv.height = 0;
+  }
 }
 
 /* ---------- 11.5 长按菜单：置顶 / 编辑 / 删除 ---------- */
@@ -996,9 +1177,6 @@ function openCtx(row, id, px, py) {
   });
 })();
 
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && ctxOpen) closeCtx();
-});
 window.addEventListener('resize', () => { if (ctxOpen) closeCtx(); });
 
 /* ---------- 13. 事件绑定 ---------- */
@@ -1021,6 +1199,8 @@ $('#views').addEventListener('click', e => {
   const ck = e.target.closest('[data-done]');
   if (ck) {
     e.preventDefault();
+    if (ck.dataset.busy) return;
+    ck.dataset.busy = '1';
     ck.classList.toggle('on');
     const note = ck.closest('.note');
     if (note) note.classList.toggle('done', ck.classList.contains('on'));
@@ -1038,11 +1218,15 @@ $('#views').addEventListener('click', e => {
   const chip = e.target.closest('[data-chip]');
   if (chip) {
     ui.cat = chip.dataset.chip;
+    ui.tag = '';
     animateNext = true;
     renderHome();
     $('#views').scrollTo({ top: 0, behavior: 'smooth' });
     return;
   }
+
+  if (e.target.closest('[data-tag-filter]')) return;
+  if (e.target.closest('a[href]')) return;
 
   const tag = e.target.closest('[data-tag]');
   if (tag) { openCatPicker(tag.dataset.tag); return; }
@@ -1069,8 +1253,7 @@ $('#views').addEventListener('click', e => {
       const rowEl = ih.closest('.row');
       const note = rowEl && db.notes.find(x => x.id === rowEl.dataset.id);
       const idx = parseInt((box && box.dataset.i) || '0', 10) || 0;
-      const src = note && note.imgs && note.imgs[idx];
-      if (src) { viewImage(src); return; }
+      if (note && note.imgs && note.imgs.length) { viewGallery(note.imgs, idx); return; }
     }
     openDetail(row.dataset.id);
   }
@@ -1092,6 +1275,12 @@ $('#q').addEventListener('input', e => {
   _qTimer = setTimeout(() => { ui.q = val; renderHome(); }, 160);
 });
 document.addEventListener('click', e => {
+  if (e.target.closest('[data-clear-tag]')) {
+    e.stopPropagation();
+    ui.tag = '';
+    renderHome();
+    return;
+  }
   const tp = e.target.closest('[data-tag-filter]');
   if (tp) {
     e.stopPropagation();
@@ -1102,19 +1291,38 @@ document.addEventListener('click', e => {
     return;
   }
   if (e.target.id === 'viewerClose') { e.stopPropagation(); closeViewer(); return; }
-  if (e.target.id === 'viewerPrev') { e.stopPropagation(); if (_vList.length > 1) { _vIdx = (_vIdx - 1 + _vList.length) % _vList.length; viewImage(_vList[_vIdx]); } return; }
-  if (e.target.id === 'viewerNext') { e.stopPropagation(); if (_vList.length > 1) { _vIdx = (_vIdx + 1) % _vList.length; viewImage(_vList[_vIdx]); } return; }
+  if (e.target.id === 'viewerPrev') { e.stopPropagation(); if (_vList.length > 1) showViewerAt((_vIdx - 1 + _vList.length) % _vList.length); return; }
+  if (e.target.id === 'viewerNext') { e.stopPropagation(); if (_vList.length > 1) showViewerAt((_vIdx + 1) % _vList.length); return; }
 });
 document.addEventListener('keydown', e => {
   const mod = e.ctrlKey || e.metaKey;
   const tag = (e.target && e.target.tagName) || '';
   const typing = tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable);
-  if (mod && e.key.toLowerCase() === 'n') { e.preventDefault(); openCompose(); return; }
-  if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); const qEl = $('#q'); if (qEl) qEl.focus(); return; }
-  if (e.key === '/' && !typing && !document.querySelector('.sheet.on')) { e.preventDefault(); const qEl = $('#q'); if (qEl) qEl.focus(); return; }
+  if (mod && e.key.toLowerCase() === 'n') {
+    e.preventDefault();
+    if (compose) {
+      if (isComposeDirty()) { toast('当前编辑未保存，请先保存或取消'); return; }
+      const ta = $('#cText'); if (ta) ta.focus();
+      return;
+    }
+    openCompose();
+    return;
+  }
+  if (mod && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    if (ui.tab !== 'home') switchTab('home');
+    const qEl = $('#q'); if (qEl) qEl.focus();
+    return;
+  }
+  if (e.key === '/' && !typing && !document.querySelector('.sheet.on') && !viewerEl.classList.contains('on') && !cropUI) {
+    e.preventDefault();
+    if (ui.tab !== 'home') switchTab('home');
+    const qEl = $('#q'); if (qEl) qEl.focus();
+    return;
+  }
   if (mod && e.key === 'Enter' && $('#cSave') && document.querySelector('#cText')) { e.preventDefault(); $('#cSave').click(); return; }
-  if (e.key === 'ArrowLeft' && viewerEl.classList.contains('on') && _vList.length > 1) { _vIdx = (_vIdx - 1 + _vList.length) % _vList.length; viewImage(_vList[_vIdx]); return; }
-  if (e.key === 'ArrowRight' && viewerEl.classList.contains('on') && _vList.length > 1) { _vIdx = (_vIdx + 1) % _vList.length; viewImage(_vList[_vIdx]); return; }
+  if (e.key === 'ArrowLeft' && viewerEl.classList.contains('on') && _vList.length > 1) { showViewerAt((_vIdx - 1 + _vList.length) % _vList.length); return; }
+  if (e.key === 'ArrowRight' && viewerEl.classList.contains('on') && _vList.length > 1) { showViewerAt((_vIdx + 1) % _vList.length); return; }
 });
 
 $('#fab').addEventListener('click', () => openCompose());

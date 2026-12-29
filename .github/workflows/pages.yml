@@ -22,6 +22,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax check & unit tests
+        run: |
+          node --check app.js
+          node --check app2.js
+          node --check app-sw.js
+          node tests/test_quick_notes.mjs
+      - name: Build static site
+        run: |
+          rm -rf _site
+          mkdir -p _site
+          cp index.html styles.css app.js app2.js app-sw.js manifest.json apple-touch-icon.png icon-192.png icon-512.png icon.svg _site/
       - name: Setup Pages
         uses: actions/configure-pages@v5
         with:
@@ -29,7 +44,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: _site
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4

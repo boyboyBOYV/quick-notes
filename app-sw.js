@@ -1,13 +1,13 @@
 /* 快速笔记 · Service Worker
    页面和 css/js 一律 network-first：改版后一刷新就是新版；
    图片等静态资源 cache-first + 后台更新；断网时全部回落到缓存。 */
-const VER = 'qn-v16';
+const VER = 'qn-v17';
 const CORE = [
   './',
   './index.html',
-  './styles.css?v=20261229a',
-  './app.js?v=20261229a',
-  './app2.js?v=20261229a',
+  './styles.css?v=20261229b',
+  './app.js?v=20261229b',
+  './app2.js?v=20261229b',
   './manifest.json',
   './apple-touch-icon.png',
   './icon-192.png',
@@ -38,8 +38,10 @@ self.addEventListener('fetch', e => {
     e.respondWith(
       fetch(req, { cache: 'no-store' })
         .then(r => {
-          const copy = r.clone();
-          caches.open(VER).then(c => c.put('./index.html', copy));
+          if (r && r.ok) {
+            const copy = r.clone();
+            caches.open(VER).then(c => c.put('./index.html', copy));
+          }
           return r;
         })
         .catch(() => caches.match('./index.html').then(r => r || caches.match('./')))
