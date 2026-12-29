@@ -232,10 +232,11 @@ input,textarea{font-family:inherit;}
 .nt.md h1,.nt.md h2,.nt.md h3,.nt.md h4{margin:.1em 0 .2em;font-size:1.02em;}
 .nt.md ul,.nt.md ol{margin:.1em 0 .3em;}
 .nt.md .md-tbl{margin:.2em 0;}
-/* 带表格的卡片：内容完整展示（桌面），手机上多留几行并加渐隐 */
-/* 带表格的卡片：手机上多留几行，桌面（下方 @media）则完整展示 */
+.nt.md table{font-size:12.5px;line-height:1.35;}
+.nt.md th,.nt.md td{padding:3px 7px;}
+/* 带表格的卡片：手机与平板/桌面均限高预览并加底部渐隐，点开详情看全表 */
 .nt.md.md-t{max-height:14em;}
-.note.hasimg .nt.md.md-t{max-height:14em;}
+.note.hasimg .nt.md.md-t{max-height:10.5em;}
 /* 被截断时底部渐隐，避免硬边 */
 .nt.clamp{position:relative;}
 .nt.clamp::after{
@@ -722,13 +723,14 @@ input,textarea{font-family:inherit;}
 .md-tbl{margin:.55em 0;overflow-x:auto;max-width:100%;border-radius:10px;}
 .md table{
   border-collapse:collapse;width:100%;min-width:max-content;
-  font-size:13.5px;line-height:1.45;
+  font-size:13.5px;line-height:1.36;font-variant-numeric:tabular-nums;
 }
 .md th,.md td{
-  border:.5px solid var(--sep);padding:6px 9px;text-align:left;vertical-align:top;
+  border:.5px solid var(--sep);padding:4.5px 8px;text-align:left;vertical-align:top;overflow-wrap:break-word;word-break:normal;
 }
 .md th{background:var(--fill);font-weight:600;white-space:nowrap;}
 .md tbody tr:nth-child(even) td{background:rgba(118,118,128,.045);}
+.sd .md-tbl{max-height:none;}
 
 /* ===== 侧栏（仅桌面显示） ===== */
 .rail-brand,.rail-foot{display:none;}
@@ -860,7 +862,7 @@ input,textarea{font-family:inherit;}
   .ck.on:hover{background:var(--green);}
   .nt{max-height:8.4em;}
   .note.hasimg .nt{max-height:3.4em;}
-  .nt.md.md-t,.note.hasimg .nt.md.md-t{max-height:none;}
+  .nt.md.md-t{max-height:14.5em;}.note.hasimg .nt.md.md-t{max-height:10.5em;}
 
   .fab{right:38px;bottom:34px;width:58px;height:58px;}
   .fab:hover{transform:translateY(-2px) scale(1.02);}
