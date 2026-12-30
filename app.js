@@ -879,6 +879,14 @@ function rtLabel() {
   if (rtState === 'down') return '重连中';
   return '未连接';
 }
+function syncTitle() {
+  if (rtState === 'live') return '云端已连接';
+  if (rtState === 'connecting' || syncState === 'busy') return '正在连接云端';
+  if (rtState === 'down') return '云端连接中断';
+  if (syncState === 'err') return '云端同步异常';
+  if (db.meta.last) return '云端已配置';
+  return '等待连接云端';
+}
 function fmtCode(code) { return (code || '').replace(/(.{4})/g, '$1 ').trim(); }
 function agoText(ts) {
   const d = Date.now() - ts;
@@ -912,7 +920,7 @@ function renderSync() {
       <div class="sync-top">
         <div class="sync-ic">${IC_CLOUD_OK}</div>
         <div class="sync-txt">
-          <h3>云端已连接</h3>
+          <h3 id="syncTitleTxt">${esc(syncTitle())}</h3>
           <p>${esc(hostOf(cloudUrl()))}</p>
         </div>
         <span class="pill ${rtDotClass()}" id="rtPill">${rtLabel()}</span>
@@ -992,6 +1000,8 @@ function updateSyncStatus() {
   if (dot) dot.className = 'sd2 ' + rtDotClass();
   const pill = $('#rtPill');
   if (pill) { pill.className = 'pill ' + rtDotClass(); pill.textContent = rtLabel(); }
+  const title = $('#syncTitleTxt');
+  if (title) title.textContent = syncTitle();
   updateRail();
 }
 
