@@ -13,7 +13,10 @@ function loadAppHelpers() {
   const start = src.indexOf('function safeColor(');
   const end = src.indexOf('const _mdCache = new Map();');
   assert.ok(start > 0 && end > start, 'Could not locate helper block in app.js');
-  const snippet = src.slice(start, end) + '\nmodule.exports = { safeColor, rowTime, isDataImg, isSbImg, sbImgPath, cssEscUrl, shortHash, safeImgSrc, sanitizeCat, sanitizeNote, extractTags };';
+  const cmpStart = src.indexOf('function noteCmp(');
+  const cmpEnd = src.indexOf('/* ---------- 3. 渲染：首页 ---------- */');
+  assert.ok(cmpStart > 0 && cmpEnd > cmpStart, 'Could not locate noteCmp in app.js');
+  const snippet = src.slice(start, end) + '\n' + src.slice(cmpStart, cmpEnd) + '\nmodule.exports = { safeColor, rowTime, noteCmp, isDataImg, isSbImg, sbImgPath, cssEscUrl, shortHash, safeImgSrc, sanitizeCat, sanitizeNote, extractTags };';
   const mod = { exports: {} };
   vm.runInNewContext(snippet, { module: mod, exports: mod.exports });
   return mod.exports;
@@ -34,6 +37,17 @@ assert.equal(h.rowTime({ id: 'n1', c: 1000 }, false), 1000);
 assert.equal(h.rowTime({ id: 'n1', c: 1000, u: 2000 }, false), 2000);
 assert.equal(h.rowTime({ id: 'n1', c: 1000, u: 0 }, false), 1000);
 assert.equal(h.rowTime({ id: 'n1', c: '3000', u: '4000' }, false), 4000);
+
+// 1b. noteCmp: pinned first (latest pin on top), then latest update time (u || c), tie-break by c desc
+const sorted = [
+  { id: 'new_raw', c: 3000, u: 0 },
+  { id: 'old_upd', c: 1000, u: 5000 },
+  { id: 'tie_old', c: 2000, u: 5000 },
+  { id: 'raw_low', c: 500, u: 0 },
+  { id: 'pin_1', c: 100, u: 100, pin: 10 },
+  { id: 'pin_2', c: 50, u: 50, pin: 20 }
+].sort(h.noteCmp);
+assert.deepEqual(sorted.map(n => n.id), ['pin_2', 'pin_1', 'tie_old', 'old_upd', 'new_raw', 'raw_low']);
 
 // 2. extractTags: ignores fenced code blocks, tilde fences, unclosed fences, inline code, headings, URL fragments
 assert.deepEqual(plain(h.extractTags('今天复习 #行测 和 #申论 #行测')), ['行测', '申论']);
@@ -121,5 +135,16 @@ assert.ok(html.includes(`styles.css?v=${buildVer[1]}`), 'index.html styles.css v
 assert.equal(manifest.orientation, undefined, 'manifest.json must not lock orientation');
 assert.equal(css.includes('var(--accent'), false, 'styles.css must not use undefined var(--accent)');
 assert.equal(sw.includes('if (r && r.ok)'), true, 'app-sw.js must check r.ok before caching');
+
+const appJs = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+const app2Js = fs.readFileSync(path.join(root, 'app2.js'), 'utf8');
+assert.equal(appJs.includes('groupOf(n.c)'), false, 'app.js must not group by creation time n.c');
+assert.equal(appJs.includes('shortDate(n.c)'), false, 'app.js must not display creation time n.c on home cards');
+assert.equal(appJs.includes('(b.c || 0) - (a.c || 0)'), false, 'app.js noteCmp must not sort solely by n.c');
+assert.equal(appJs.includes('groupOf(rowTime(n, false))'), true, 'app.js must group by rowTime(n, false)');
+assert.equal(appJs.includes('shortDate(rowTime(n, false))'), true, 'app.js must display rowTime(n, false)');
+assert.equal(html.includes('id="ptr"'), true, 'index.html must include pull-to-refresh indicator #ptr');
+assert.equal(css.includes('.ptr'), true, 'styles.css must include .ptr styles');
+assert.equal(app2Js.includes('bindPullRefresh'), true, 'app2.js must include bindPullRefresh');
 
 console.log('ALL TESTS PASSED');

@@ -537,12 +537,14 @@ function liveCats() { return db.cats.filter(c => !c.del); }
 function todoNotes() { return liveNotes().filter(n => !n.done); }
 function doneNotes() { return liveNotes().filter(n => n.done); }
 
-/* 排序：置顶排最前（后置顶的更靠上），其余按记录时间倒序 */
+/* 排序：置顶排最前（后置顶的更靠上），其余按最新更新时间倒序 */
 function noteCmp(a, b) {
   const pa = a.pin ? 1 : 0, pb = b.pin ? 1 : 0;
   if (pa !== pb) return pb - pa;
   if (pa && pb) return (Number(b.pin) || 0) - (Number(a.pin) || 0);
-  return (b.c || 0) - (a.c || 0);
+  const ta = rowTime(a, false), tb = rowTime(b, false);
+  if (tb !== ta) return tb - ta;
+  return (Number(b.c) || 0) - (Number(a.c) || 0);
 }
 
 /* ---------- 3. 渲染：首页 ---------- */
@@ -595,7 +597,7 @@ function noteHTML(n, i) {
         <button class="tag" data-tag="${nid}"><i style="background:${esc(safeColor(cat.c))}"></i><span>${esc(cat.name)}</span></button>
         <div class="nh-r">
           ${n.pin ? `<span class="pin-badge" title="已置顶"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg><span>置顶</span></span>` : ''}
-          <span class="tm">${shortDate(n.c)}</span>
+          <span class="tm">${shortDate(rowTime(n, false))}</span>
           <button class="ck${n.done ? ' on' : ''}" data-done="${nid}" aria-label="${n.done ? '取消完成' : '标记完成'}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5.2 12.6l4.4 4.4L18.9 7.4"/></svg>
           </button>
@@ -619,7 +621,7 @@ let _lastListW = 0;
 function renderHome() {
   if (typeof ctxOpen !== 'undefined' && ctxOpen) closeCtx();
   const total = liveNotes().length;
-  const today = liveNotes().filter(n => groupOf(n.c) === '今天').length;
+  const today = liveNotes().filter(n => groupOf(rowTime(n, false)) === '今天').length;
   const rest = todoNotes().length;
   $('#hSub').innerHTML = total
     ? `共 <b>${total}</b> 条 · 今天 <b>${today}</b> 条${doneNotes().length ? ' · 待完成 <b>' + rest + '</b>' : ''}`
@@ -671,7 +673,7 @@ function renderHome() {
     const restTodo = todo.filter(n => !n.pin);
     const groups = new Map();
     restTodo.forEach(n => {
-      const g = groupOf(n.c);
+      const g = groupOf(rowTime(n, false));
       if (!groups.has(g)) groups.set(g, []);
       groups.get(g).push(n);
     });

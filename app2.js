@@ -553,13 +553,17 @@ async function pullNewer(table, space, remoteMap, kind) {
   return changed;
 }
 
+let _syncInFlight = null;
+
 async function syncNow(silent) {
-  if (!syncReady()) { if (!silent) toast('先在同步页填一个空间码'); return { ok: false }; }
-  if (!sb) { const ok = await connectCloud(silent); return { ok }; }
+  if (!syncReady()) { if (!silent) toast('先在同步页填一个空间码'); return { ok: false, unlinked: true }; }
+  if (!sb) { const ok = await connectCloud(silent); return { ok: !!(ok && syncState === 'ok') }; }
   if (!db.meta.code) { if (!silent) toast('缺少空间码'); return { ok: false }; }
   if (syncing) { syncAgain = true; return { ok: true, busy: true }; }
 
   syncing = true;
+  let resolveFlight = null;
+  _syncInFlight = new Promise(res => { resolveFlight = res; });
   if (!silent) { syncState = 'busy'; updateSyncStatus(); }
   try {
     const space = db.meta.code;
@@ -580,7 +584,7 @@ async function syncNow(silent) {
     updateSyncStatus();
     if (ui.tab === 'sync') renderSync();
     if (!silent) toast('已同步 · 云端 ' + mN.size + ' 条');
-    return { ok: true };
+    return { ok: true, count: mN.size, pulled: c1 + c2, pushed };
   } catch (e) {
     syncState = 'err';
     updateSyncStatus();
@@ -588,6 +592,8 @@ async function syncNow(silent) {
     return { ok: false, error: e };
   } finally {
     syncing = false;
+    _syncInFlight = null;
+    if (resolveFlight) resolveFlight();
     if (syncAgain) { syncAgain = false; setTimeout(() => syncNow(true), 300); }
   }
 }
@@ -1175,6 +1181,171 @@ function openCtx(row, id, px, py) {
   document.addEventListener('selectionchange', () => {
     if (ctxOpen) clearNativeSelection();
   });
+})();
+
+/* ---------- 12.6 主界面下拉刷新 ---------- */
+(function bindPullRefresh() {
+  const views = $('#views');
+  const home = $('#view-home');
+  const ptr = $('#ptr');
+  const ptrTx = $('#ptrTx');
+  if (!views || !home || !ptr || !ptrTx) return;
+
+  const THRESHOLD = 54;
+  const HOLD_Y = 48;
+  const MAX_Y = 92;
+  const DEADZONE = 10;
+
+  let st = null;
+  let busy = false;
+  let settleTimer = null;
+  let clearTimer = null;
+
+  const setPtr = (state, text, opacity) => {
+    ptr.dataset.state = state;
+    if (text != null) ptrTx.textContent = text;
+    if (state === 'idle') {
+      ptr.classList.remove('show');
+      ptr.setAttribute('aria-hidden', 'true');
+      ptr.style.opacity = '0';
+    } else {
+      ptr.classList.add('show');
+      ptr.setAttribute('aria-hidden', 'false');
+      if (opacity != null) ptr.style.opacity = String(opacity);
+    }
+  };
+
+  const canStart = target => {
+    if (ui.tab !== 'home' || busy) return false;
+    if (ctxOpen) return false;
+    if (sheetEl.classList.contains('on') || viewerEl.classList.contains('on')) return false;
+    if (typeof cropUI !== 'undefined' && cropUI) return false;
+    if (target && target.closest && target.closest('.chips, .row-act')) return false;
+    if ($('.row[data-x="-84"]')) return false;
+    return views.scrollTop <= 1;
+  };
+
+  const collapse = () => {
+    clearTimeout(settleTimer);
+    settleTimer = null;
+    clearTimeout(clearTimer);
+    home.classList.add('ptr-anim');
+    home.style.transform = 'translateY(0px)';
+    ptr.style.opacity = '0';
+    clearTimer = setTimeout(() => {
+      clearTimer = null;
+      home.classList.remove('ptr-anim');
+      home.style.transform = '';
+      setPtr('idle', '下拉刷新', 0);
+      busy = false;
+    }, 290);
+  };
+
+  const triggerRefresh = async () => {
+    clearTimeout(settleTimer);
+    settleTimer = null;
+    clearTimeout(clearTimer);
+    clearTimer = null;
+    busy = true;
+    home.classList.add('ptr-anim');
+    home.style.transform = 'translateY(' + HOLD_Y + 'px)';
+    setPtr('loading', '正在同步…', 1);
+
+    if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistration) {
+      navigator.serviceWorker.getRegistration().then(r => { if (r) r.update().catch(() => {}); }).catch(() => {});
+    }
+
+    const t0 = Date.now();
+    try {
+      if (syncing && _syncInFlight) await _syncInFlight;
+      if (!syncReady()) {
+        renderHome();
+        renderCats();
+        const wait = Math.max(0, 350 - (Date.now() - t0));
+        if (wait) await new Promise(r => setTimeout(r, wait));
+        setPtr('done', '已刷新（未连云端）', 1);
+        settleTimer = setTimeout(collapse, 650);
+        return;
+      }
+
+      const res = await syncNow(true);
+      if (res && res.ok) {
+        renderHome();
+        renderCats();
+      }
+      const wait = Math.max(0, 380 - (Date.now() - t0));
+      if (wait) await new Promise(r => setTimeout(r, wait));
+
+      if (res && res.ok) {
+        const msg = res.pulled > 0
+          ? ('已更新 ' + res.pulled + ' 条')
+          : (typeof res.count === 'number' ? ('已是最新 · 云端 ' + res.count + ' 条') : '已是最新');
+        setPtr('done', msg, 1);
+        settleTimer = setTimeout(collapse, 620);
+      } else {
+        setPtr('err', '同步失败，请检查网络', 1);
+        settleTimer = setTimeout(collapse, 950);
+      }
+    } catch (_) {
+      const wait = Math.max(0, 380 - (Date.now() - t0));
+      if (wait) await new Promise(r => setTimeout(r, wait));
+      setPtr('err', '同步失败，请检查网络', 1);
+      settleTimer = setTimeout(collapse, 950);
+    }
+  };
+
+  views.addEventListener('touchstart', e => {
+    if (!e.touches || e.touches.length !== 1) return;
+    if (!canStart(e.target)) { st = null; return; }
+    const t = e.touches[0];
+    st = { x0: t.clientX, y0: t.clientY, pulling: false, cancelled: false, ready: false, pullY: 0 };
+  }, { passive: true });
+
+  views.addEventListener('touchmove', e => {
+    if (!st || st.cancelled || busy) return;
+    if (!e.touches || e.touches.length !== 1) {
+      if (st.pulling) collapse();
+      st = null;
+      return;
+    }
+    const t = e.touches[0];
+    const dx = t.clientX - st.x0;
+    const dy = t.clientY - st.y0;
+    if (!st.pulling) {
+      if (Math.abs(dx) < DEADZONE && Math.abs(dy) < DEADZONE) return;
+      if (dy <= 0 || Math.abs(dx) >= Math.abs(dy) || views.scrollTop > 1 || ctxOpen) {
+        st.cancelled = true;
+        return;
+      }
+      st.pulling = true;
+      clearTimeout(clearTimer);
+      clearTimer = null;
+      home.classList.remove('ptr-anim');
+    }
+    if (e.cancelable) e.preventDefault();
+    const pullY = Math.round(MAX_Y * (1 - Math.exp(-Math.max(0, dy - DEADZONE) / 120)));
+    st.pullY = pullY;
+    home.style.transform = 'translateY(' + pullY + 'px)';
+    const ready = pullY >= THRESHOLD;
+    if (ready && !st.ready && navigator.vibrate) {
+      try { navigator.vibrate(6); } catch (_) {}
+    }
+    st.ready = ready;
+    setPtr(ready ? 'ready' : 'pull', ready ? '松开立即刷新' : '下拉刷新', Math.min(1, pullY / 32));
+  }, { passive: false });
+
+  const end = e => {
+    if (!st) return;
+    const cur = st;
+    st = null;
+    if (!cur.pulling) return;
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 120);
+    if (e.type === 'touchend' && cur.ready) triggerRefresh();
+    else collapse();
+  };
+  views.addEventListener('touchend', end, { passive: true });
+  views.addEventListener('touchcancel', end, { passive: true });
 })();
 
 window.addEventListener('resize', () => { if (ctxOpen) closeCtx(); });
